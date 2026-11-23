@@ -9,6 +9,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.http.takeFrom
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.CancellationException
@@ -64,12 +65,43 @@ class BoundedHttpTransport(
         maxBytes: Long,
         sink: (ByteArray, Int, Int) -> Unit,
     ): HttpStreamResponse {
-        return stream(SourceRequest(url = url, headers = headers), maxBytes, sink)
+        return stream(SourceRequest(url = url, headers = headers), maxBytes, sink = sink)
+    }
+
+    /** Host-owned assets may opt into a small, explicitly approved redirect chain.
+     * Existing fetch/stream callers still reject every redirect. No credentials are forwarded.
+     */
+    suspend fun download(
+        url: String,
+        maxBytes: Int,
+        approveUrl: (String) -> Boolean,
+        progress: (Long) -> Unit,
+    ): ByteArray {
+        var currentUrl = url
+        repeat(4) { hop ->
+            require(approveUrl(currentUrl)) { "Font download URL is not approved." }
+            val buffer = Buffer()
+            val response = stream(SourceRequest(url = currentUrl), maxBytes.toLong(), allowRedirect = true) { bytes, offset, size ->
+                buffer.write(bytes, offset, size)
+                progress(buffer.size)
+            }
+            if (response.statusCode in 300..399) {
+                check(hop < 3) { "Font download exceeded its redirect limit." }
+                val location = response.headers.entries.firstOrNull { it.key.equals(HttpHeaders.Location, true) }?.value
+                    ?: error("Font download redirect has no Location header.")
+                currentUrl = io.ktor.http.URLBuilder(io.ktor.http.Url(currentUrl)).takeFrom(location).buildString()
+            } else {
+                check(response.statusCode in 200..299) { "Font download failed: HTTP ${response.statusCode}." }
+                return buffer.readByteArray()
+            }
+        }
+        error("Font download exceeded its redirect limit.")
     }
 
     private suspend fun stream(
         request: SourceRequest,
         maxBytes: Long,
+        allowRedirect: Boolean = false,
         sink: (ByteArray, Int, Int) -> Unit,
     ): HttpStreamResponse {
         require(maxBytes > 0) { "The HTTP response byte limit must be positive." }
@@ -83,7 +115,13 @@ class BoundedHttpTransport(
                         requestHeaders.forEach { (name, value) -> this.headers.append(name, value) }
                         request.body?.let { setBody(it) }
                     }.execute { response ->
-                        if (response.status.value in 300..399) throw HttpRedirectRejectedException(response.status.value)
+                        if (response.status.value in 300..399) {
+                            if (!allowRedirect) throw HttpRedirectRejectedException(response.status.value)
+                            return@execute HttpStreamResponse(response.status.value,
+                                response.headers.entries().associate { (name, values) -> name to values.joinToString(", ") })
+                        }
+                        if (allowRedirect && response.status.value !in 200..299)
+                            throw HttpDownloadStatusException(response.status.value)
                         if (response.status.value == 0) throw HttpOpaqueResponseException()
                         val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
                         if (contentLength != null && contentLength !in 0..maxBytes) throw HttpResponseLimitException(maxBytes, response.status.value)

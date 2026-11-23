@@ -240,45 +240,95 @@ class PluginCatalogRepositoryTest {
     }
 
     @Test
-    fun aDifferentPublisherCannotInstallTheSameIdUntilAllExistingCopiesAreRemoved() = runTest {
-        val firstPublisher = PluginSigningIdentity("publisher-test", "02".repeat(32))
-        val secondPublisher = firstPublisher.copy(publicKeyHex = "03".repeat(32))
-        for (signing in listOf(null, firstPublisher)) {
+    fun independentSourcesCanInstallAndUpdateTheSameIdFromDifferentPublishers() = runTest {
+        val publisher = PluginSigningIdentity("publisher-test", "02".repeat(32))
+        val otherPublisher = publisher.copy(publicKeyHex = "03".repeat(32))
+        for ((firstSigning, secondSigning) in listOf(null to publisher, publisher to null, publisher to otherPublisher)) {
+            val first = catalogRelease().copy(signing = firstSigning, manifestSha256 = "d".repeat(64))
+            val second = first.copy(signing = secondSigning, manifestSha256 = "e".repeat(64))
+            val fixture = RepositoryFixture(pluginCatalog(listOf(catalogPlugin(listOf(first)))))
+            fixture.custom = pluginCatalog(listOf(catalogPlugin(listOf(second))))
+            try {
+                fixture.initialize()
+                fixture.repository.addSource(CUSTOM_URL, false)
+                for (listing in fixture.repository.state.value.listings) {
+                    val release = listing.plugin.latestRelease
+                    assertNull(fixture.repository.releaseBlock(listing, release))
+                    fixture.repository.recordInstallation(listing, release, listing.plugin.descriptor(release), release.manifestSha256)
+                }
+                val originals = fixture.repository.state.value.installed
+                assertEquals(2, originals.size)
+                originals.forEach { assertNull(fixture.repository.installationBlock(it)) }
+                val chosen = originals.first()
+                fixture.repository.selectPreferredInstallation(chosen.key)
+                fixture.repository.setSourceEnabled(chosen.sourceId, false)
+                val custom = fixture.repository.state.value.listings.single()
+                assertNull(fixture.repository.installationBlock(originals.last()))
+                assertNull(fixture.repository.releaseBlock(custom, second))
+
+                val update = catalogRelease(2).copy(signing = secondSigning, manifestSha256 = "f".repeat(64))
+                fixture.custom = pluginCatalog(listOf(catalogPlugin(listOf(second, update)).copy(forceUpdate = true)))
+                fixture.repository.refresh(custom.snapshot.subscription.id)
+                val current = fixture.repository.state.value.listings.single()
+                assertEquals(PluginBlockCode.MANDATORY_UPDATE, fixture.repository.installationBlock(originals.last())?.code)
+                assertNull(fixture.repository.releaseBlock(current, update))
+                assertFailsWith<IllegalArgumentException> {
+                    fixture.repository.recordInstallation(current, update, current.plugin.descriptor(update).copy(id = "other.plugin"), update.manifestSha256)
+                }
+                assertFailsWith<IllegalArgumentException> {
+                    fixture.repository.recordInstallation(current, update, current.plugin.descriptor(update), "a".repeat(64))
+                }
+                fixture.repository.recordInstallation(current, update, current.plugin.descriptor(update), update.manifestSha256)
+                assertEquals(chosen.key, fixture.repository.state.value.preferredInstallations[chosen.plugin.id])
+                fixture.repository.setSourceEnabled(chosen.sourceId, true)
+                assertNull(fixture.repository.installationBlock(chosen)) // The other publisher's floor is source-scoped.
+                val changed = update.copy(manifestSha256 = "a".repeat(64))
+                fixture.custom = pluginCatalog(listOf(catalogPlugin(listOf(second, changed))))
+                fixture.repository.refresh(current.snapshot.subscription.id)
+                val changedListing = fixture.repository.state.value.listings.first { it.key == current.key }
+                assertEquals(PluginBlockCode.METADATA_CHANGED, fixture.repository.releaseBlock(changedListing, changed)?.code)
+
+                val reopened = PluginCatalogRepository(fixture.records, fixture.preferences, fixture.transport, fixture.host)
+                reopened.initialize()
+                assertEquals(fixture.repository.state.value.installed, reopened.state.value.installed)
+                assertEquals(chosen.key, reopened.state.value.preferredInstallations[chosen.plugin.id])
+                assertNull(reopened.installationBlock(chosen))
+            } finally { fixture.transport.close() }
+        }
+    }
+
+    @Test
+    fun changingPublisherWithinOneSourceRequiresUninstallingOnlyThatSourcesCopy() = runTest {
+        val publisher = PluginSigningIdentity("publisher-test", "02".repeat(32))
+        for (signing in listOf(null, publisher)) {
             val first = catalogRelease().copy(signing = signing, manifestSha256 = "d".repeat(64))
-            val second = first.copy(signing = secondPublisher, manifestSha256 = "e".repeat(64))
+            val second = first.copy(signing = publisher.copy(publicKeyHex = "03".repeat(32)), manifestSha256 = "e".repeat(64))
             val fixture = RepositoryFixture(pluginCatalog(listOf(catalogPlugin(listOf(first)))))
             try {
                 fixture.initialize()
-                fixture.repository.addSource("https://catalog.example.com/mirror.json", false)
+                fixture.repository.addSource(CUSTOM_URL, false)
                 installAll(fixture)
                 val originals = fixture.repository.state.value.installed
-                assertEquals(2, originals.size)
-                fixture.custom = pluginCatalog(listOf(catalogPlugin(listOf(second))))
+                val update = catalogRelease(2).copy(signing = second.signing, manifestSha256 = "f".repeat(64))
+                fixture.custom = pluginCatalog(listOf(catalogPlugin(listOf(second, update))))
                 fixture.repository.refresh(originals.last().sourceId)
-                fixture.repository.addSource(CUSTOM_URL, false)
-                val targets = fixture.repository.state.value.listings.filter { it.snapshot.subscription.id != BUNDLED_SOURCE_ID }
-                for (target in targets) {
-                    assertEquals(PluginBlockCode.METADATA_CHANGED, fixture.repository.releaseBlock(target, second)?.code)
-                    assertTrue(fixture.repository.releaseBlockReason(target, second).orEmpty().contains("different publisher"))
-                    assertNull(fixture.repository.recommendedRelease(target))
-                    assertFailsWith<IllegalArgumentException> {
-                        fixture.repository.recordInstallation(target, second, target.plugin.descriptor(second), "e".repeat(64))
-                    }
+                val target = fixture.repository.state.value.listings.first { it.key == originals.last().key }
+                assertEquals(PluginBlockCode.PUBLISHER_CHANGED, fixture.repository.releaseBlock(target, update)?.code)
+                assertEquals(PluginBlockCode.PUBLISHER_CHANGED, fixture.repository.releaseBlock(target, second)?.code)
+                assertEquals(PluginBlockCode.PUBLISHER_CHANGED, fixture.repository.installationBlock(originals.last())?.code)
+                assertNull(fixture.repository.recommendedRelease(target))
+                assertFailsWith<IllegalArgumentException> {
+                    fixture.repository.recordInstallation(target, second, target.plugin.descriptor(second), second.manifestSha256)
                 }
-                assertEquals(originals, fixture.repository.state.value.installed)
                 assertEquals(originals, fixture.records.read().installed)
-                fixture.repository.setSourceEnabled(BUNDLED_SOURCE_ID, false)
-                assertNotNull(fixture.repository.releaseBlock(targets.first(), second))
-
-                fixture.repository.uninstall(originals.first().key, eraseData = false)
-                assertNotNull(fixture.repository.releaseBlock(targets.first(), second))
+                fixture.repository.setSourceEnabled(originals.first().sourceId, false)
+                assertEquals(PluginBlockCode.PUBLISHER_CHANGED, fixture.repository.releaseBlock(target, second)?.code)
                 fixture.repository.uninstall(originals.last().key, eraseData = false)
-                for (target in targets) {
-                    assertNull(fixture.repository.releaseBlock(target, second))
-                    fixture.repository.recordInstallation(target, second, target.plugin.descriptor(second), "e".repeat(64))
-                }
-                assertEquals(targets.map { it.key }.toSet(), fixture.repository.state.value.installed.map { it.key }.toSet())
-                assertEquals(fixture.repository.state.value.installed, fixture.records.read().installed)
+                assertNull(fixture.repository.releaseBlock(target, second))
+                fixture.repository.recordInstallation(target, second, target.plugin.descriptor(second), second.manifestSha256)
+                assertEquals(2, fixture.repository.state.value.installed.size)
+                assertEquals(originals.first(), fixture.repository.state.value.installed.first())
+                assertNull(fixture.repository.installationBlock(fixture.repository.state.value.installed.last()))
             } finally { fixture.transport.close() }
         }
     }
@@ -332,6 +382,57 @@ class PluginCatalogRepositoryTest {
         } finally {
             fixture.transport.close()
         }
+    }
+
+    @Test
+    fun duplicateSourceUrlsAreRejectedBeforeFetchingButDistinctAddressesRemainSeparate() = runTest {
+        val fixture = RepositoryFixture(pluginCatalog(emptyList()))
+        try {
+            fixture.initialize()
+            fixture.repository.addSource("https://catalog.example.com/plugins.json", false)
+            fixture.requests.clear()
+            for (duplicate in listOf(CUSTOM_URL, "  $CUSTOM_URL  ", "https://CATALOG.EXAMPLE.COM:443/plugins.json")) {
+                assertFailsWith<IllegalArgumentException> { fixture.repository.addSource(duplicate, false) }
+            }
+            assertTrue(fixture.requests.isEmpty())
+            fixture.repository.addSource("https://catalog.example.com", false)
+            fixture.requests.clear()
+            assertFailsWith<IllegalArgumentException> { fixture.repository.addSource("https://catalog.example.com:443/", false) }
+            assertTrue(fixture.requests.isEmpty())
+            fixture.repository.addSource("https://catalog.example.com/collection.json", false)
+            fixture.repository.addSource("https://catalog.example.com/plugins.json?channel=other", false)
+            assertEquals(5, fixture.repository.state.value.subscriptions.size)
+            assertEquals(5, fixture.repository.state.value.subscriptions.map { it.id }.distinct().size)
+        } finally { fixture.transport.close() }
+    }
+
+    @Test
+    fun concurrentAddsOfTheSameUrlRecheckIdentityBeforePublishing() = runTest {
+        val fixture = RepositoryFixture(pluginCatalog(emptyList()))
+        val fetching = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        var requests = 0
+        var firstResult: Result<Unit>? = null
+        var secondResult: Result<Unit>? = null
+        try {
+            fixture.initialize()
+            fixture.beforeRequest = {
+                requests++
+                if (requests == 2) fetching.complete(Unit)
+                resume.await()
+            }
+            val first = launch { firstResult = runCatching { fixture.repository.addSource(CUSTOM_URL, false) } }
+            val second = launch { secondResult = runCatching { fixture.repository.addSource(CUSTOM_URL, false) } }
+            fetching.await()
+            resume.complete(Unit)
+            first.join()
+            second.join()
+            val results = listOf(assertNotNull(firstResult), assertNotNull(secondResult))
+            assertEquals(1, results.count { it.isSuccess })
+            assertEquals(1, results.count { it.exceptionOrNull() is IllegalArgumentException })
+            assertEquals(1, fixture.repository.state.value.subscriptions.count { it.url == CUSTOM_URL })
+            assertEquals(fixture.repository.state.value.subscriptions, fixture.records.read().subscriptions)
+        } finally { fixture.transport.close() }
     }
 
     @Test
@@ -560,7 +661,7 @@ class PluginCatalogRepositoryTest {
     }
 
     @Test
-    fun uninstallErasesDataOnlyAfterTheLastInstallationOfTheSignedIdIsRemoved() = runTest {
+    fun uninstallErasesSharedDataOnlyAfterTheLastInstallationOfThePublisherStorageKeyIsRemoved() = runTest {
         val fixture = RepositoryFixture(pluginCatalog())
         try {
             fixture.initialize()
@@ -578,6 +679,92 @@ class PluginCatalogRepositoryTest {
         } finally {
             fixture.transport.close()
         }
+    }
+
+    @Test
+    fun uninstallErasesOnlyTheLastOwnerOfEachPublisherStorageKey() = runTest {
+        val publisher = PluginSigningIdentity("publisher-test", "02".repeat(32))
+        for (signing in listOf(null, publisher)) {
+            val first = catalogRelease().copy(signing = signing, manifestSha256 = "d".repeat(64))
+            val other = first.copy(signing = publisher.copy(publicKeyHex = "03".repeat(32)), manifestSha256 = "e".repeat(64))
+            val fixture = RepositoryFixture(pluginCatalog(listOf(catalogPlugin(listOf(first)))))
+            try {
+                fixture.initialize()
+                fixture.repository.addSource("https://catalog.example.com/mirror.json", false)
+                fixture.custom = pluginCatalog(listOf(catalogPlugin(listOf(other))))
+                fixture.repository.addSource(CUSTOM_URL, false)
+                fixture.repository.state.value.listings.forEach { listing ->
+                    val release = listing.plugin.latestRelease
+                    fixture.repository.recordInstallation(listing, release, listing.plugin.descriptor(release), release.manifestSha256)
+                }
+                val originals = fixture.repository.state.value.installed
+                val firstKey = storageKeyForTest(originals.first())
+                val otherKey = storageKeyForTest(originals.last())
+                fixture.writePluginValue("test.plugin", "shared", firstKey)
+                fixture.writePluginValue("test.plugin", "independent", otherKey)
+                fixture.repository.uninstall(originals.first().key, eraseData = true)
+                assertEquals("shared", fixture.readPluginValue("test.plugin", firstKey))
+                fixture.repository.uninstall(originals[1].key, eraseData = true)
+                assertNull(fixture.readPluginValue("test.plugin", firstKey))
+                assertEquals("independent", fixture.readPluginValue("test.plugin", otherKey))
+                assertNull(fixture.repository.installationBlock(originals.last()))
+                fixture.repository.uninstall(originals.last().key, eraseData = true)
+                assertNull(fixture.readPluginValue("test.plugin", otherKey))
+                assertTrue(fixture.records.read().pendingDataDeletes.isEmpty())
+            } finally { fixture.transport.close() }
+        }
+    }
+
+    @Test
+    fun pendingPublisherDeletionBlocksOnlyThatStorageKeyAndRetriesWithoutErasingOtherPublishers() = runTest {
+        val data = MemoryDataStore(EviloPreferences())
+        var blockedKey: String? = null
+        val preferences = EviloPreferencesRepository(object : DataStore<EviloPreferences> by data {
+            override suspend fun updateData(transform: suspend (EviloPreferences) -> EviloPreferences): EviloPreferences {
+                return data.updateData { current ->
+                    val next = transform(current)
+                    blockedKey?.let { key ->
+                        check(next.pluginValues[key] == current.pluginValues[key]) { "Publisher data cannot be erased." }
+                    }
+                    next
+                }
+            }
+        })
+        val first = catalogRelease().copy(signing = PluginSigningIdentity("publisher-test", "02".repeat(32)), manifestSha256 = "d".repeat(64))
+        val other = first.copy(signing = first.signing!!.copy(publicKeyHex = "03".repeat(32)), manifestSha256 = "e".repeat(64))
+        val fixture = RepositoryFixture(pluginCatalog(listOf(catalogPlugin(listOf(first)))), preferences = preferences)
+        fixture.custom = pluginCatalog(listOf(catalogPlugin(listOf(other))))
+        try {
+            fixture.initialize()
+            val listing = fixture.repository.state.value.listings.single()
+            fixture.repository.recordInstallation(listing, first, listing.plugin.descriptor(first), first.manifestSha256)
+            val original = fixture.repository.state.value.installed.single()
+            val firstKey = storageKeyForTest(original)
+            fixture.writePluginValue("test.plugin", "removed", firstKey)
+            blockedKey = firstKey
+            assertFailsWith<IllegalStateException> { fixture.repository.uninstall(original.key, eraseData = true) }
+            assertEquals(setOf(firstKey), fixture.records.read().pendingDataDeletes)
+            assertFailsWith<IllegalStateException> { fixture.repository.prepareInstallation(listing.plugin.id, first) }
+            assertFailsWith<IllegalArgumentException> {
+                fixture.repository.recordInstallation(listing, first, listing.plugin.descriptor(first), first.manifestSha256)
+            }
+            fixture.repository.addSource(CUSTOM_URL, false)
+            val independent = fixture.repository.state.value.listings.last()
+            fixture.repository.prepareInstallation(independent.plugin.id, other)
+            assertEquals(setOf(firstKey), fixture.records.read().pendingDataDeletes)
+            fixture.repository.recordInstallation(independent, other, independent.plugin.descriptor(other), other.manifestSha256)
+            val retained = fixture.repository.state.value.installed.single()
+            val otherKey = storageKeyForTest(retained)
+            fixture.writePluginValue("test.plugin", "retained", otherKey)
+            blockedKey = null
+            val reopened = PluginCatalogRepository(fixture.records, preferences, fixture.transport, fixture.host)
+            reopened.initialize()
+            assertEquals(listOf(retained), reopened.state.value.installed)
+            assertTrue(fixture.records.read().pendingDataDeletes.isEmpty())
+            assertNull(fixture.readPluginValue("test.plugin", firstKey))
+            assertEquals("retained", fixture.readPluginValue("test.plugin", otherKey))
+            assertNull(reopened.installationBlock(retained))
+        } finally { fixture.transport.close() }
     }
 
     @Test
@@ -611,6 +798,28 @@ class PluginCatalogRepositoryTest {
         } finally {
             fixture.transport.close()
         }
+    }
+
+    @Test
+    fun completedChecksRetainDistinctRequestIdsForSuccessAndFailure() = runTest {
+        val fixture = RepositoryFixture(pluginCatalog())
+        try {
+            fixture.initialize()
+            fixture.repository.addSource(CUSTOM_URL, false)
+            val source = fixture.repository.state.value.subscriptions.last()
+            val initial = fixture.repository.state.value.sourceChecks[source.id]?.requestId ?: 0
+            fixture.repository.refresh(source.id)
+            val success = assertNotNull(fixture.repository.state.value.sourceChecks[source.id])
+            assertEquals(initial + 1, success.requestId)
+            assertFalse(success.running)
+            fixture.statusByUrl = mapOf(CUSTOM_URL to HttpStatusCode.ServiceUnavailable)
+            fixture.repository.refresh(source.id)
+            val failure = assertNotNull(fixture.repository.state.value.sourceChecks[source.id])
+            assertEquals(initial + 2, failure.requestId)
+            assertFalse(failure.running)
+            assertTrue(failure.error.orEmpty().contains("503"))
+            assertEquals(success.lastSuccessAt, failure.lastSuccessAt)
+        } finally { fixture.transport.close() }
     }
 
     @Test
@@ -749,6 +958,10 @@ class PluginCatalogRepositoryTest {
         } finally { fixture.transport.close() }
     }
 
+    private fun storageKeyForTest(installation: InstalledPlugin): String = installation.release.signing?.let {
+        "publisher:${it.fingerprint()}:${installation.plugin.id}"
+    } ?: installation.plugin.id
+
     private suspend fun installAll(fixture: RepositoryFixture) {
         fixture.repository.state.value.listings.forEach { listing ->
             val release = listing.plugin.latestRelease
@@ -793,12 +1006,12 @@ class PluginCatalogRepositoryTest {
             }
             repository.initialize()
         }
-        suspend fun writePluginValue(pluginId: String, value: String) {
-            val session = preferences.pluginSession(pluginId)
+        suspend fun writePluginValue(pluginId: String, value: String, storageKey: String = pluginId) {
+            val session = preferences.pluginSession(pluginId, storageKey)
             session.transaction { session.write("plugin.$pluginId", "setting", value) }
         }
-        suspend fun readPluginValue(pluginId: String): String? {
-            val session = preferences.pluginSession(pluginId)
+        suspend fun readPluginValue(pluginId: String, storageKey: String = pluginId): String? {
+            val session = preferences.pluginSession(pluginId, storageKey)
             return session.transaction { session.read("plugin.$pluginId", "setting") }
         }
     }

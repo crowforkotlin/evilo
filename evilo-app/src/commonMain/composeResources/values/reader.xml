@@ -1,0 +1,33 @@
+<resources>
+    <string name="reader_settings">Reader settings</string>
+    <string name="reader_show_controls">Show reader controls</string>
+    <string name="reader_settings_scope">Applies to reading on this device. Reading progress is not saved.</string>
+    <string name="reader_settings_storage_error">Reader settings could not be loaded or saved. Reload before changing them.</string>
+    <string name="reader_group_reading">Reading</string>
+    <string name="reader_group_display">Display</string>
+    <string name="reader_group_text">Text appearance</string>
+    <string name="reader_layout">Layout</string>
+    <string name="reader_continuous">Continuous</string>
+    <string name="reader_paged">Paged</string>
+    <string name="reader_direction">Reading direction</string>
+    <string name="reader_vertical">Top to bottom</string>
+    <string name="reader_ltr">Left to right</string>
+    <string name="reader_rtl">Right to left</string>
+    <string name="reader_fit">Image fit</string>
+    <string name="reader_fit_page">Fit whole page</string>
+    <string name="reader_fit_width">Fit width</string>
+    <string name="reader_background">Reader background</string>
+    <string name="reader_theme">App theme</string>
+    <string name="reader_light">Light</string>
+    <string name="reader_dark">Dark</string>
+    <string name="reader_page_indicator">Page indicator when controls are hidden</string>
+    <string name="reader_text_size">Text size (sp)</string>
+    <string name="reader_text_line_height">Line height (%)</string>
+    <string name="reader_text_margin">Side margins (dp)</string>
+    <string name="reader_text_font_hint">Uses the font selected in Appearance. Long text is split into scrollable sections, not print pages.</string>
+    <string name="reader_previous_page">Previous page or section</string>
+    <string name="reader_next_page">Next page or section</string>
+    <string name="reader_page_position">Page %1$d / %2$d</string>
+    <string name="reader_section_position">Section %1$d / %2$d</string>
+    <string name="reader_chapter_position">Chapter %1$d / %2$d</string>
+</resources>

@@ -11,7 +11,7 @@ the evilo repository root. For module/source-set/build changes, use
 | Framework | Existing implementation | Constraint for changes |
 | --- | --- | --- |
 | Kotlin Multiplatform | `evilo-build-logic/base`, module `build.gradle.kts` files | Shared app features stay in `commonMain`; platform launchers supply entry points and real platform dependencies. |
-| Compose Multiplatform / Material Design 3 | `evilo-app/src/commonMain/kotlin/crow/evilo/ui`, `feature`, and `composeResources` | Reuse `EviloTheme`, `EviloLayout`, shared components, localized resources, and the bundled ChillRoundM font. |
+| Compose Multiplatform / Material Design 3 | `evilo-app/src/commonMain/kotlin/crow/evilo/ui`, `feature`, and `composeResources` | Reuse `EviloTheme`, `EviloLayout`, shared components, localized resources, and SYSTEM DEFAULT/downloadable font settings; do not force the historical bundled ChillRoundM face. |
 | MVI / kotlinx.coroutines | `evilo-core/src/commonMain/kotlin/crow/evilo/architecture/MviStore.kt`, `LatestOperation.kt`, core feature stores/controllers | Observe immutable `StateFlow`, send typed intents on the owning UI dispatcher, and preserve cancellation and replacement cleanup. |
 | Koin | `evilo-app/src/commonMain/kotlin/crow/evilo/app/AppEnvironment.kt`, core/UI `EviloCoreModule.kt` and `EviloUiModule.kt` | Use the app's isolated `koinApplication`; do not start global Koin in launchers or pages. Reader controllers are parameterized factories, not singletons. |
 | Ktor | `evilo-core/src/commonMain/kotlin/crow/evilo/network/ktor/BoundedHttpTransport.kt`, `PluginNetworkPolicy.kt` | Reuse one bounded transport and approved URL/origin/method/header policies; no automatic redirects, cookies, or ambient credentials. |
@@ -41,8 +41,16 @@ It then calls
 startup dispatches `PluginHomeIntent.RefreshInstalled`; previews explicitly use memory
 stores. `KoinIsolatedContext` exposes the environment to Compose.
 
-Normal shutdown closes the home store, connection controller, Coil, HTTP
-transport, app scope, storage, and Koin in that order. `closeResources()` attempts
+Normal shutdown closes the home store, appearance store, reader settings store,
+font settings store and owned native font faces, connection controller, Coil,
+HTTP transport, app scope, storage, and Koin in
+that order. Font operations finish before native faces and persistence are closed. Theme
+selection uses visual preview cards and HSV controls, not hexadecimal entry.
+`EviloThemeRevealHost` owns one transient in-memory old-theme frame and a circular
+mask; keep a single app/session composition, release the frame on failure/disposal,
+and honor reduced motion. App-bar surfaces paint status insets before padding the
+controls; browser/reader own top insets rather than inheriting a parent spacer.
+`closeResources()` attempts
 all closes and preserves suppressed failures. Startup retry waits for the prior
 environment to close before opening the same DataStore files.
 
@@ -126,9 +134,13 @@ legacy official signatures. Declarations do not extend global trust: the user
 approves a release's fingerprint (SHA-256 of raw public-key bytes), version, and
 permissions. Compare fingerprints through an independent publisher channel;
 initial acceptance alone does not authenticate a real-world identity.
-`PluginCatalogRepository.releaseBlock()` rejects the same installed ID from a
-different publisher, including disabled-source copies; all existing copies must
-be uninstalled before changing publisher. All mandatory version floors apply only to their own subscription. Preserve existing
+`PluginCatalogRepository.releaseBlock()` reports `PUBLISHER_CHANGED` when an
+installed source changes publisher; only that source's copy must be uninstalled
+before approving the replacement. Independent sources may separately install the
+same ID from different publishers after exact-release approval. Display merging,
+default-source preferences, and conservative installed NSFW classification remain
+ID-global, never publisher trust or shared-data authorization. Equal source names
+are displayed with their subscription URLs. All mandatory version floors apply only to their own subscription. Preserve existing
 Room records when changing source IDs/URLs and preserve recorded permissions when
 catalog defaults change.
 
@@ -163,11 +175,22 @@ still access only `plugin.<plugin ID>`, not the host-selected persistent key.
 commits successful changes with `DataStore.updateData()`. Versions/subscriptions
 of one publisher/ID share KV; changing publisher cannot expose retained values.
 Room commits finish before repository state publishes.
-Room and DataStore do not share a transaction: last-installation uninstall records
-pending KV deletion in Room, then erases DataStore; startup/refresh/install retries
-unfinished deletion. Source removal retains KV.
-New duplicate/default preferences use Protobuf fields 5/6; existing fields are not
-renumbered. Pin duplicate defaults before destructive source changes or release
+Room and DataStore do not share a transaction: uninstall of the last installation
+using a publisher/plugin storage key records pending KV deletion in Room, then
+erases only that DataStore namespace. Startup/refresh/install retry unfinished
+deletion under the repository operation mutex; installation preparation retries
+only the selected publisher/plugin key so another publisher's failed cleanup
+cannot block it. Source removal retains KV.
+New duplicate/default preferences use Protobuf fields 5/6; font selection and
+file digests use fields 7/8, appearance mode/preset/custom accents use fields 9–11,
+and reader settings use field 12. Existing fields are not renumbered.
+`AppearanceSettingsStore` and `ReaderSettingsStore` restore before environment
+publication and commit preferences before publishing applied changes; neither owns
+plugin KV or reading progress. Font configuration is a nested FONTS settings page.
+`FontSettingsStore`
+restores host-owned font files; only explicit Download requests use the transport's
+approved HTTPS asset redirects. Ordinary plugin/catalogue/image redirects remain
+rejected. Pin duplicate defaults before destructive source changes or release
 replacement so a new installation timestamp cannot select another source; preserve a
 removed default while another installation exists and prune only IDs with no copy.
 

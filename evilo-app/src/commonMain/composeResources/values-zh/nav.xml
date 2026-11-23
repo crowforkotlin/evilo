@@ -1,0 +1,4 @@
+<resources>
+    <string name="navigation_back_again_exit">2 秒内再按一次返回键退出</string>
+    <string name="navigation_close_window">关闭此标签页或窗口以退出应用</string>
+</resources>

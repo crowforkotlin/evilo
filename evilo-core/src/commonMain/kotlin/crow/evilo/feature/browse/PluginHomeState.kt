@@ -12,7 +12,7 @@ enum class HomeDestination { BROWSE, MORE }
 enum class CatalogFilter { ALL, INSTALLED }
 
 data class PluginReleaseChoice(val release: PluginRelease, val blocked: String?, val block: PluginBlock? = null,
-    val officialSigner: Boolean = release.signing == null)
+    val officialSigner: Boolean = release.signing == null, val sharedPluginData: Boolean = false)
 
 data class PluginEntry(
     val key: String,
@@ -28,7 +28,7 @@ data class PluginEntry(
     val sourceId get() = listing?.snapshot?.subscription?.id ?: checkNotNull(installation).sourceId
 }
 
-enum class SettingsSection { ROOT, BROWSE, PLUGINS, IMAGES, APPEARANCE, SECURITY, ABOUT }
+enum class SettingsSection { ROOT, BROWSE, PLUGINS, IMAGES, APPEARANCE, SECURITY, ABOUT, FONTS }
 
 sealed interface HomePage {
     data object Sources : HomePage
@@ -54,6 +54,9 @@ sealed interface HomeOverlay {
 
 data class HomeNotice(val installationKey: String)
 
+/** Transient destination information; never written to application preferences. */
+data class SettingsSearchTarget(val section: SettingsSection, val itemId: String, val query: String)
+
 data class PluginHomeState(
     val catalog: PluginRepositoryState = PluginRepositoryState(),
     val connection: PluginConnectionState = PluginConnectionState(),
@@ -68,11 +71,15 @@ data class PluginHomeState(
     val browse: BrowseProjection = BrowseProjection(),
     val kindCounts: Map<MediaKind, Int> = emptyMap(),
     val searchLabels: BrowseSearchLabels = BrowseSearchLabels(),
+    val browseByKind: Map<MediaKind, BrowseProjection> = emptyMap(),
+    val pendingKind: MediaKind? = null,
     val overlay: HomeOverlay? = null,
     val changing: Boolean = false,
     val actionError: String? = null,
     val notice: HomeNotice? = null,
+    val settingsSearchTarget: SettingsSearchTarget? = null,
 ) {
+    val displayedKind get() = pendingKind ?: catalog.selectedKind
     val busy get() = connection.busy || catalog.refreshing || changing
     val error get() = actionError ?: connection.error ?: catalog.error
     val page get() = pages.lastOrNull()
@@ -102,6 +109,7 @@ sealed interface PluginHomeIntent {
     data class ShowSourceCatalog(val id: String) : PluginHomeIntent
     data class ShowSourceSettings(val id: String) : PluginHomeIntent
     data class ShowSettings(val section: SettingsSection = SettingsSection.ROOT) : PluginHomeIntent
+    data class NavigateSettingsSearch(val section: SettingsSection, val itemId: String, val query: String) : PluginHomeIntent
     data object ShowInstalled : PluginHomeIntent
     data object ShowContentKinds : PluginHomeIntent
     data class SelectKind(val kind: MediaKind) : PluginHomeIntent

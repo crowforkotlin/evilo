@@ -1,0 +1,7 @@
+<resources>
+    <string name="motion_page_title">页面过渡</string>
+    <string name="motion_page_description">选择平滑的页面动效，不使用弹性回弹。仍遵循系统减少动画设置。</string>
+    <string name="motion_page_slide">滑动</string>
+    <string name="motion_page_fade">淡入淡出</string>
+    <string name="motion_page_slide_fade">滑动与淡入淡出</string>
+</resources>

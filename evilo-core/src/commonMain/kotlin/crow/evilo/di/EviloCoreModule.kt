@@ -1,6 +1,9 @@
 package crow.evilo.di
 
 import androidx.datastore.core.DataStore
+import crow.evilo.appearance.AppearanceSettingsStore
+import crow.evilo.feature.reader.ReaderSettingsStore
+import crow.evilo.search.SearchHistoryStore
 import crow.evilo.app.AppPluginController
 import crow.evilo.app.PluginSessionFactory
 import crow.evilo.feature.browse.PluginHomeStore
@@ -35,6 +38,9 @@ fun eviloCoreModule(
     single<PluginCatalogStore> { catalogs }
     single<PluginManifestCache> { manifests }
     single { EviloPreferencesRepository(get()) }
+    single { AppearanceSettingsStore(get<EviloPreferencesRepository>(), appScope) }
+    single { ReaderSettingsStore(get<EviloPreferencesRepository>(), appScope) }
+    single { SearchHistoryStore(get<EviloPreferencesRepository>(), appScope) }
     single { createEviloHttpClient() }
     single { BoundedHttpTransport(get()) }
     single { PluginCatalogRepository(get(), get(), get(), get(), officialKeys = get()) }

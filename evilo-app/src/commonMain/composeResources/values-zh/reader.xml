@@ -1,0 +1,33 @@
+<resources>
+    <string name="reader_settings">阅读设置</string>
+    <string name="reader_show_controls">显示阅读控制栏</string>
+    <string name="reader_settings_scope">应用于本设备的阅读页面，不保存阅读进度。</string>
+    <string name="reader_settings_storage_error">无法加载或保存阅读设置。请重新加载后再修改。</string>
+    <string name="reader_group_reading">阅读</string>
+    <string name="reader_group_display">显示</string>
+    <string name="reader_group_text">文字外观</string>
+    <string name="reader_layout">布局</string>
+    <string name="reader_continuous">连续阅读</string>
+    <string name="reader_paged">分页阅读</string>
+    <string name="reader_direction">阅读方向</string>
+    <string name="reader_vertical">从上到下</string>
+    <string name="reader_ltr">从左到右</string>
+    <string name="reader_rtl">从右到左</string>
+    <string name="reader_fit">图片适配</string>
+    <string name="reader_fit_page">显示整页</string>
+    <string name="reader_fit_width">适配宽度</string>
+    <string name="reader_background">阅读背景</string>
+    <string name="reader_theme">跟随应用</string>
+    <string name="reader_light">浅色</string>
+    <string name="reader_dark">深色</string>
+    <string name="reader_page_indicator">隐藏控制栏时显示页码</string>
+    <string name="reader_text_size">字号（sp）</string>
+    <string name="reader_text_line_height">行高（%）</string>
+    <string name="reader_text_margin">左右边距（dp）</string>
+    <string name="reader_text_font_hint">使用外观设置中选择的字体。长文本分为可滚动的段落区块，并非印刷分页。</string>
+    <string name="reader_previous_page">上一页或区块</string>
+    <string name="reader_next_page">下一页或区块</string>
+    <string name="reader_page_position">第 %1$d / %2$d 页</string>
+    <string name="reader_section_position">第 %1$d / %2$d 区块</string>
+    <string name="reader_chapter_position">第 %1$d / %2$d 章</string>
+</resources>

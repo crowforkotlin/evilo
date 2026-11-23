@@ -34,6 +34,9 @@ class PluginPublisherTest {
         assertTrue(key.startsWith("publisher:"))
         assertEquals("test.plugin", publisherStorageKey("test.plugin", officialRelease, official))
         assertEquals(key, publisherStorageKey("test.plugin", thirdParty.copy(versionCode = 2), official))
+        assertEquals(key, publisherStorageKey("test.plugin", thirdParty.copy(
+            signing = thirdParty.signing!!.copy(keyId = "renamed-key"),
+            manifestUrl = "https://mirror.example.com/manifest.wlm"), official))
         assertFalse(key == publisherStorageKey("test.plugin", thirdParty.copy(signing = PluginSigningIdentity("other", "03".repeat(32))), official))
     }
 }

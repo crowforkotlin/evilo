@@ -2,6 +2,9 @@ package crow.evilo.app
 
 import coil3.PlatformContext
 import crow.evilo.architecture.closeResources
+import crow.evilo.appearance.AppearanceSettingsStore
+import crow.evilo.feature.reader.ReaderSettingsStore
+import crow.evilo.search.SearchHistoryStore
 import crow.evilo.di.eviloCoreModule
 import crow.evilo.di.eviloUiModule
 import crow.evilo.feature.browse.PluginHomeStore
@@ -24,6 +27,11 @@ import org.koin.dsl.koinApplication
 internal class AppEnvironment private constructor(
     val koin: KoinApplication,
     val home: PluginHomeStore,
+    val fonts: crow.evilo.font.FontSettingsStore,
+    val fontLoader: AppFontLoader,
+    val appearance: AppearanceSettingsStore,
+    val readerSettings: ReaderSettingsStore,
+    val searchHistory: SearchHistoryStore,
     private val connections: AppPluginController,
     private val images: EviloImages,
     private val transport: BoundedHttpTransport,
@@ -37,6 +45,11 @@ internal class AppEnvironment private constructor(
         closed = true
         closeResources(
             { home.close() },
+            { appearance.close() },
+            { readerSettings.close() },
+            { searchHistory.close() },
+            { fonts.close() },
+            { fontLoader.close() },
             { connections.close() },
             { images.close() },
             { transport.close() },
@@ -57,6 +70,11 @@ internal class AppEnvironment private constructor(
             var images: EviloImages? = null
             var connections: AppPluginController? = null
             var home: PluginHomeStore? = null
+            var fonts: crow.evilo.font.FontSettingsStore? = null
+            var fontLoader: AppFontLoader? = null
+            var appearance: AppearanceSettingsStore? = null
+            var readerSettings: ReaderSettingsStore? = null
+            var searchHistory: SearchHistoryStore? = null
             try {
                 currentCoroutineContext().ensureActive()
                 val backend = factory.create(scope).also { storage = it }
@@ -68,19 +86,30 @@ internal class AppEnvironment private constructor(
                 }
                 val container = koinApplication {
                     modules(eviloCoreModule(host, trustedKeys, backend.preferences, backend.catalogs, scope, debugDiagnostics,
-                        manifests = backend.manifests), eviloUiModule(context))
+                        manifests = backend.manifests), eviloUiModule(context, backend.fonts, scope))
                 }.also { application = it }
                 val http = container.koin.get<BoundedHttpTransport>().also { transport = it }
                 val imageLoader = container.koin.get<EviloImages>().also { images = it }
                 val controller = container.koin.get<AppPluginController>().also { connections = it }
                 val homeStore = container.koin.get<PluginHomeStore>().also { home = it }
+                val loader = container.koin.get<AppFontLoader>().also { fontLoader = it }
+                val fontStore = container.koin.get<crow.evilo.font.FontSettingsStore>().also { fonts = it }
+                val appearanceStore = container.koin.get<AppearanceSettingsStore>().also { appearance = it }
+                val readerStore = container.koin.get<ReaderSettingsStore>().also { readerSettings = it }
+                val historyStore = container.koin.get<SearchHistoryStore>().also { searchHistory = it }
+                historyStore.initialize()
+                appearanceStore.initialize()
+                readerStore.initialize()
+                fontStore.initialize()
                 container.koin.get<PluginCatalogRepository>().initialize()
                 currentCoroutineContext().ensureActive()
-                return AppEnvironment(container, homeStore, controller, imageLoader, http, backend, lifetime)
+                return AppEnvironment(container, homeStore, fontStore, loader, appearanceStore, readerStore, historyStore, controller, imageLoader, http, backend, lifetime)
             } catch (failure: Throwable) {
                 try {
                     closeResources(
-                        { home?.close() }, { connections?.close() }, { images?.close() }, { transport?.close() },
+                        { home?.close() }, { appearance?.close() }, { readerSettings?.close() }, { searchHistory?.close() },
+                        { fonts?.close() }, { fontLoader?.close() },
+                        { connections?.close() }, { images?.close() }, { transport?.close() },
                         { lifetime.cancelAndJoin() }, { storage?.close() }, { application?.close() },
                     )
                 } catch (closeFailure: Throwable) {

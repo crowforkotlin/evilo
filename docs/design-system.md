@@ -7,6 +7,8 @@ web, and iOS. Page implementations stay in `evilo-app`; platform launchers do no
 duplicate them. Teal identifies selection and primary actions, neutral surfaces
 separate groups, and content supplies most of the visual detail. Do not mix
 glass blur, neumorphic shadows, promotional gradients, and Material cards.
+The theme grid's floating Back control is a limited exception: a translucent
+rounded surface with a restrained highlight, without background blur.
 
 The references inform structure, not copied implementation:
 
@@ -36,8 +38,11 @@ Implementation owners:
 
 ## Colors
 
-Use `MaterialTheme.colorScheme` roles in pages, not literal colors. Both schemes
-are explicit and stable; device wallpaper does not replace the palette.
+Use `MaterialTheme.colorScheme` roles in pages, not literal colors. The tables below
+record the default teal schemes. Appearance offers teal, Green Apple, Lavender,
+Midnight Dusk, Monochrome, dynamic color, and three custom RGB accents. Android 12+
+dynamic color reads system colors; other platforms and older Android use teal.
+Portable presets retain neutral/error surfaces and adjust accents for contrast.
 
 | Role | Light | Dark |
 | --- | --- | --- |
@@ -76,27 +81,47 @@ Surface levels provide hierarchy without stacking shadows:
 Use primary roles for selection and enabled primary actions. Use
 `onSurfaceVariant` for authors, dates, counts, and descriptions. Use error roles
 for failures, HTTP warnings, NSFW warnings, and destructive actions. Installed
-version badges use neutral surfaces. Tertiary is reserved for
+badges use dedicated green status surfaces (`EviloStatusColors`), with a visible installed label. Tertiary is reserved for
 occasional emphasis, not a different accent for every media type.
 
 `App()` draws a subtle vertical gradient from `surfaceContainerLow` to
 `background`. Text-bearing cards use opaque surfaces. Dark mode uses the same
 structure and shapes, with its own text, outline, container, and error colors.
-`EviloTheme()` follows the system preference. Settings -> Appearance describes this behavior; it
-does not offer a manual theme selector or persist an appearance preference.
+`EviloTheme()` defaults to the system preference. Settings -> Appearance persists
+System, Light, or Dark mode, a preset, and custom primary/secondary/tertiary RGB
+accents. The mode control is segmented; a centered snapping pager shows theme
+previews, lower neighboring cards, page indicators, and previous/next controls.
+The preview's rounded corner contains the full-screen action. It opens a root
+scrim with a scrollable two-column grid of every preset and a floating Back control.
+The overlay finishes closing before applying a selected theme. Custom colors use
+labeled swatches and hue/saturation/brightness sliders with a live preview and an
+explicit Apply action, not hexadecimal input fields. Android system-bar and sheet
+icon appearance uses the resolved mode.
+
+Explicit appearance changes reveal the committed theme through a circular mask
+starting at the selected control. The radius covers the farthest window corner in
+560ms. One in-memory old-theme frame overlays a single live app composition; it is
+never exported to a file or external service. Failed saves release that frame without
+changing the theme. Zero motion scale, unavailable capture, or windows above eight
+million pixels apply directly. Resize/disposal releases the frame. Theme-reveal
+progress changes drawing, not a second page/session tree.
 
 ## Typography
 
-The supplied `ChillRoundM-SemiBold.ttf` is bundled, without modifying or subsetting
-its bytes, as
-`evilo-app/src/commonMain/composeResources/font/ChillRoundMSemiBold.ttf`.
-It replaces the previous Noto Sans SC resource.
+The default is **SYSTEM DEFAULT**, represented by Compose `FontFamily.Default`.
+It does not request the historical bundled ChillRoundM resource. Settings ->
+Appearance -> Fonts opens a dedicated returnable page with separate Download and
+Apply controls for ChillRoundM, ChillRoundF, and LXGW WenKai Lite Medium, plus a
+SYSTEM DEFAULT action that retains downloaded files. Sizes use decimal MB for
+files at least 1,000,000 bytes and binary KiB for smaller files.
+Downloads do not apply a font automatically.
 
-Every standard and emphasized Material typography role uses this one face,
-`FontWeight.SemiBold`, zero letter spacing, and `FontSynthesis.None`. There are no
-local serif or monospace overrides, including revision hashes and chapter
-numbers. Hierarchy comes from size, line height, spacing, and color, not fake
-bold or italic. Font sizes and line heights are in `sp` and follow font scaling.
+Every standard and emphasized Material typography role uses the selected family,
+its declared single-face weight (400 or 500), zero letter spacing, and
+`FontSynthesis.None`. There are no local serif or monospace overrides, including
+revision hashes and chapter numbers. Hierarchy comes from size, line height,
+spacing, and color, not fake bold or italic. Font sizes and line heights are in
+`sp` and follow font scaling.
 
 | Role | Size | Line height |
 | --- | --- | --- |
@@ -123,18 +148,28 @@ display typography as an oversized catalog banner. Source URLs and revisions
 remain readable and can wrap; card titles and navigation labels may
 ellipsize where space is limited.
 
-The font name table reports family `ChillRoundM`, version `1.805`, and internal
-style `Regular`. The file name and logical Compose weight do not change the
-actual outlines. Only this supplied face is included. Missing characters and
-emoji may still use the platform fallback font. Web composition preloads the
-resource and font resolver, showing a themed progress indicator until they are
-ready. Its initial HTML loading screen may briefly use a fallback while the font
-downloads.
+Missing characters and emoji may still use platform fallback fonts. Android
+creates a native `Typeface` from actual font bytes in a temporary file. JVM, iOS,
+JS, and Wasm JS parse actual bytes through Skia `FontMgr.makeFromData`, then wrap
+the decoded face for Compose. Native typefaces are cached by font ID and byte
+digest and released with the app environment. iOS registration is Compose-local,
+not an installation for UIKit or other applications. Browser SYSTEM DEFAULT is
+Compose/Skia's platform fallback, not the HTML page's CSS font preference.
 
-Font provenance: [ChillRound](https://github.com/Warren2060/ChillRound), based on
-[Zen Maru Gothic](https://github.com/googlefonts/zen-marugothic), licensed under
-SIL OFL 1.1. The copyright notices and full license accompany the font in
-`evilo-app/src/commonMain/composeResources/files/ChillRound-OFL.txt`.
+Download provenance is the supplied
+[Gitee v1.0.0 release](https://gitee.com/natsuki486/fonts/releases/tag/v1.0.0).
+Descriptions and author names follow the read-only MangaX font catalog. The
+release supplies no checksums or license text. Downloads require an exact declared
+size, a valid font header, and successful platform decoding. A SHA-256 stored in
+Protobuf detects later local file changes; it is not a publisher signature.
+Native files use private/app-data/Application Support storage; JS/Wasm use OPFS.
+Browsers still require CORS access and are subject to quotas and eviction.
+
+The historical bundled ChillRoundM face and its SIL OFL 1.1 attribution remain in
+resources but are not the default or the downloadable asset. Its provenance is
+[ChillRound](https://github.com/Warren2060/ChillRound), based on
+[Zen Maru Gothic](https://github.com/googlefonts/zen-marugothic); the historical
+license is `evilo-app/src/commonMain/composeResources/files/ChillRound-OFL.txt`.
 
 ## Spacing, shapes, and elevation
 
@@ -155,7 +190,7 @@ spacing scales.
 | Extra-large shape, 28 | Material dialogs and sheet top corners |
 | Pill/circle | Search fields and standard Material buttons; content selector uses a bounded four-to-six-lobed morph |
 | Outline | 1, using `outlineVariant`; selected choices use `primary` |
-| Elevation | Flat cards at 0; content-selector FAB at 6 |
+| Elevation | Flat cards at 0; app bars at 3; content-selector FAB at 6 |
 | Icons | 24 viewport/action size, 18 inline size; 2.2 stroke, rounded caps/joins, curved arrow and angular-icon corners; selector has no secondary chevron |
 | Plugin avatar | 48 with medium rounded shape |
 | Plugin row action | One 48-touch-target Info action in a 16-radius container; no separate trailing chevron |
@@ -178,7 +213,8 @@ semantics.
   a scrollable centered retry state. Desktop does not create a separate fake OS
   splash window.
 - Web's initial HTML shell uses matching branding and honors reduced motion.
-  Font preload and storage initialization share the Compose startup surface.
+  Storage initialization and restoration/decoding of an explicitly selected
+  downloaded font share the Compose startup surface; SYSTEM DEFAULT needs no font request.
 - Once the environment and required font are ready, the splash fades away over
   220ms to reveal the app. There is no fixed startup delay and no closed environment
   retained solely for an outgoing animation.
@@ -195,10 +231,14 @@ semantics.
   changing the selection morphs directly to that outline over 320ms. The FAB and
   notch read the same animation value in outline/draw phases, not page models.
   There is no independent idle animation; inactive navigation snaps to the selected
-  outline, while unfocused navigation waits until focus returns before animating.
+  outline. Active navigation does not wait for a window-focus callback.
   Compose respects zero motion-duration scale.
-  The centered icon crossfades over 220ms on a transparent background, without a
-  secondary arrow or icon rotation. Keep the selector an action, not an
+  The centered icon replaces with a fade, bounded scale, and 6dp upward slide over
+  320ms on a transparent background. Its label fades and slides 4dp over the same
+  duration. Shared `EviloAnimatedIcon` and `EviloAnimatedText` components own these
+  replacements; they expose only the current content to accessibility. Outline,
+  icon, and label start together when the displayed selection changes, without a secondary
+  arrow, icon rotation, or idle cycle. Keep the selector an action, not an
   indeterminate progress semantic. Scroll
   auto-hide is not implemented; existing keyboard/secondary-page hiding remains.
 - At 600 or wider, use a 96-wide `NavigationRail` with the same destinations and
@@ -208,8 +248,14 @@ semantics.
   an icon, visible installed-plugin count after source/NSFW filtering, and an explicit selected state.
   Selection disables repeated taps and waits for `SheetState.hide()` to finish
   before dispatching the selected kind. Keep the sheet composed during dismissal;
-  do not remove the overlay early or add a fixed delay. The FAB starts changing
-  after the underlying window regains focus.
+  do not remove the overlay early or add a fixed delay. A sheet-local Material
+  motion scheme uses the same 400ms easing for opening, closing, drag settling,
+  and scrim fading. While a selection is hiding the sheet, choices, drag,
+  outside-click, and Back dismissal are disabled so they cannot interrupt the
+  pending selection. After hide completes, `pendingKind` immediately changes the
+  displayed selection and uses cached per-kind Browse rows while DataStore saves.
+  Persistence remains authoritative; a failed write restores its previous selection.
+  No extra focus wait or fixed post-dismiss delay is added.
 - Main content is centered and capped at 1200. Reading and work details are
   capped at 900. Page padding is based on the remaining content width, not the
   platform name.
@@ -229,23 +275,62 @@ Browse and More are the implemented tabs. Do not add disabled or inert Library,
 History, Updates, or Downloads items merely to fill four navigation slots.
 `LibraryScreen` remains an unconnected foundation, not an implemented bookshelf.
 
+## Portable reader
+
+- Continuous reading uses lazy vertical/horizontal lists; paged reading uses vertical
+  or horizontal pagers with no extra beyond-viewport pages. RTL changes movement,
+  not source page order. Text, external streams, and images retain their source order.
+- Tap content to toggle toolbar and chapter/page controls. Keyboard arrows and
+  Page Up/Down use the selected direction. Page jumps commit when slider dragging
+  finishes, not on every pointer movement.
+- A grouped rounded settings sheet configures layout, direction, page/width fit,
+  theme/light/dark background, page indicator, and text size/line height/margins.
+  It shares the 400ms sheet scheme. Fonts open from Appearance, not inside reader.
+- Long text uses bounded blocks prepared off the UI dispatcher. Only composed pages
+  request/decode images; decode dimensions are bounded, not `Size.ORIGINAL`. Width
+  fit in paged/horizontal reading allows vertical scrolling inside a tall image.
+  Settings persist independently of plugin data; reading progress is saveable only
+  for the mounted page, not a persisted library/history feature. Video stays external.
+  Paged text is a scrollable chunk rather than print-style pagination; double-page
+  spread, zoom, and Android orientation/volume/brightness controls are not provided.
+- This implementation has no measured frame-time or device verification for the
+  current revision. Do not describe source-level allocation reductions as benchmarks.
+
 ## Component and interaction rules
 
 - Keep app bars compact. Browse has one Plugin Sources action. Source management
   contains Add and an enabled-source check menu; each source catalog has refresh,
   media selection, and source settings. A connected plugin uses the reader app bar
   with back and close actions.
-- Browse starts with a pill local-search field and a collapsed source-filter
-  action, followed by source headings and installed rows. It has no All/Installed
-  switch, introductory statistics banner, or promotional hero card. Source headings
-  span the grid and show their actual visible installed count.
+- Browse starts with a pill local-search field and a source-filter action, followed
+  by one Installed plugins heading and a flat adaptive plugin list. Source names
+  appear as captions on cards, not collapsible parents around them. Source management
+  retains rounded initial avatars. Browse has no All/Installed switch or statistics banner.
+- Available versions use independent full-width rounded selectable cards with
+  date, status, a selected outline, and selection semantics. Installed badges have
+  no checkmark and do not tint the entire card. Badge height follows the same
+  typography line height and all badge text is vertically centered. Check updates
+  is a labeled outlined action. Pull-to-refresh checks only the current enabled
+  source and rejects repeated requests. Fixed bottom actions use equal widths and
+  heights in a row, or equal full widths when the window or font scale requires a column.
 - Compact `PluginRow` uses a 48 avatar, name, up to three compact labels, and one
   independent Info action. The rest of the row opens installed works directly or
   explains its blocking condition. Names can use two lines with enlarged fonts;
   row height is not fixed. Source catalogs and raw installation management reuse
   the row at higher density, with a short description and installation label.
+- Search fields use contrasting surface levels, an outline, a small shadow, and
+  space below the app bar. History chips sit below the full search/action row, not
+  inside the field's weighted column. Settings, installed Browse, installation
+  management, source catalogues, and connected works retain separate persistent
+  history scopes. History expands/collapses with the shared non-overshooting tween;
+  selecting a term submits that exact term, not a stale field value. Accepted
+  history writes finish before normal store disposal.
 - More lists Settings, Plugin Sources, Safety, and About; it does not repeat the
   installed-plugin list. Settings use rounded category cards and readable groups.
+  Settings search covers the declared settings index, preserves history, shares
+  bounds between history and the results summary, and opens the indexed page and
+  row with a highlight. Lazy groups are positioned before the precise row is
+  brought into view; inactive outgoing pages never scroll or receive new search actions.
   Simple content switches share a page; source catalogs, source settings, plugin
   details, and raw installation management have their own returnable pages.
 - Use grouped settings with a heading, icon, title, description, and one trailing
@@ -258,21 +343,29 @@ History, Updates, or Downloads items merely to fill four navigation slots.
   installation, disabled sources, unsupported media kind, search/source misses,
   and NSFW-hidden entries without exposing names. Actual content/settings retain cards.
   Catalog failures also support pull-to-refresh with Material's expressive loading
-  indicator; chapter/detail failures retain explicit reload. Do not replace a failure
+  indicator; chapter/detail failures retain explicit reload and the saved failure
+  detail. Chapter reload reuses already loaded work details rather than repeating
+  a successful details request. No provider-specific API repair is inferred from
+  this presentation change. Do not replace a failure
   with an empty successful result, or hide retry just because a toast disappears.
-- Plugin details use a scrollable identity header with explicitly labeled package,
-  author, type, language, and dates; installation and version groups have rounded
-  surfaces. Do not repeat source copies for a single-source plugin or show the
-  region-provenance explanation. Ordinary source-code content shows URL/revision,
-  not archive URLs/hashes; keep signature fingerprints and approved manifest hashes
-  in Safety and the release approval dialog. Bottom actions stay
-  separate from scrolling content. Browse is the action for an unchanged usable
-  installation; updates/downgrades/reinstalls have explicit review labels. Uninstall
-  sits in a separate destructive group and names the exact source installation.
-  Primary actions span the available width; secondary actions form a centered,
-  wrapping row. Source settings use a full-width error-container removal button
-  with explanation and the existing confirmation. Cache provenance is not a
-  transient list-item label; retain actual source errors and detailed check dates.
+- Plugin details use separate rounded identity, introduction, and installation
+  cards with inline icons and selectable metadata. Types/languages/installation
+  states use badges. Only Chinese UI shows an overseas badge; domestic plugins
+  have no region badge, and other UI languages show no region badge.
+  Source copies appear only when multiple sources contain the ID, with explicit
+  manage/install and installed-default selection actions. Each source updates its
+  own installation. Do not show source settings/removal from plugin details.
+  Source code links, revisions, archive URLs, manifest hashes, and a safety essay
+  do not appear in ordinary details or installation approval. Approval still shows
+  the exact version, publisher fingerprint/consent, and necessary request/HTTP
+  warnings; signature and provenance verification remain mandatory.
+  Browse and uninstall stay in the fixed bottom action area. Destructive confirmation
+  names the exact source copy. Versions retain explicit review actions without
+  repeating selected-version metadata. Source settings retain removal confirmation
+  but do not contain an All Plugins shortcut.
+  Source refresh uses a local expressive indicator with at least 600ms presentation,
+  not transient checking text or an app-bar progress line; errors remain visible
+  and detailed check dates are retained. This delay never delays the request itself.
 - `PluginHomeStore` separates its `HomePage` return stack from one `HomeOverlay`.
   Only temporary selectors and approval/uninstall/source-removal confirmations
   are overlays; closing them retains the initiating page. Approval rechecks the
@@ -289,7 +382,7 @@ History, Updates, or Downloads items merely to fill four navigation slots.
   covers use Coil's `CrossfadePainter` for a 220ms fade; memory-cache hits stay
   opaque. Apply Compose's duration scale; zero disables the fade. Reader pages
   and icons do not inherit the cover fade.
-  Catalog/detail covers share bounds over 320ms using the same image-scope,
+  Catalog/detail covers share bounds over 460ms using the same image-scope,
   media-ID, and URL key. Both endpoints have 2:3 bounds with rounded clipping in
   the transition overlay; keep the image approved through the normal Coil path.
   Placeholder/error differences crossfade inside those bounds. Changed URLs or
@@ -319,22 +412,42 @@ History, Updates, or Downloads items merely to fill four navigation slots.
   Popup focus and Back/Escape interception stay disabled. Source-check errors,
   image failures, blocked installs, and empty-content Retry states remain persistent;
   hiding a notification must not turn a failed request into a successful empty result.
-  Apply IME padding once around the home layout and hide compact navigation while
-  the keyboard is visible. Notifications follow the resized content anchor without
+  Apply IME padding once around the home layout. Animate app bars and compact
+  navigation out while the keyboard is visible, and restore them when it closes.
+  Android visibility uses target IME visibility; nested scrolling uses the Android
+  IME connection. Other platforms use their provided IME inset height. Notifications follow the resized content anchor without
   adding their own IME padding. Compact navigation paints its own system-bar inset;
   a sibling spacer preserves that inset when navigation is hidden.
-- `EviloMotion` defines 320 ms page/spatial transitions, 220 ms component/effect
-  transitions, 180 ms exit fades, and 420 ms slow Material spatial transitions.
-  The shared cubic easing is `(0.25, 0.1, 0.25, 1)`; gesture settling uses
-  `(0.16, 0, 0.12, 1)`. `EviloTheme` supplies the scheme to Material controls and sheets.
+  Android keeps `adjustResize` and AndroidX edge-to-edge window setup. Status bars
+  are transparent from API 24; navigation bars are transparent from API 26 with
+  light/dark icon appearance following the resolved appearance mode. API 24-25 retain a dark
+  navigation surface in light mode because they cannot draw dark navigation icons.
+  API 29+ platform status/navigation contrast scrims are disabled; shared Compose
+  surfaces and their existing insets remain responsible for the background.
+  App-bar Surface paints the complete status-bar area before applying control
+  insets; inset padding must not sit outside its painted background. Home owns this
+  area on ordinary pages; browser/reader routes own it themselves, without a parent
+  top spacer. The app-bar shadow begins below the toolbar, not below the status bar.
+  Platform launchers do not consume IME insets. Android registers its root-only
+  first-Back callback before Compose; nested page handlers retain priority.
+- `EviloMotion` defines 460 ms page/shared-spatial transitions, 220 ms
+  component/effect transitions, 180 ms exit fades, 320 ms icon/text replacements,
+  400 ms sheet transitions, and 560 ms slow Material spatial transitions.
+  The shared cubic easing is `(0.4, 0, 0.2, 1)`, with no overshoot; gesture settling
+  uses `(0.16, 0, 0.12, 1)`. `EviloTheme` supplies the ordinary Material scheme;
+  the media selector scopes `EviloMotion.SheetScheme` to its sheet so a closing
+  sheet does not use the much shorter ordinary component exit fade.
 - Forward navigation brings a page in from 32dp while the previous page moves
   behind it by 8dp. Back reveals that previous page underneath and moves the
   outgoing page 32dp away with a fade. Page fades and movement share the spatial
   duration, and outgoing content stays mounted until the full transition finishes.
-  Layout direction reverses the offsets. Same-depth page changes fade.
+  Layout direction reverses the offsets. Appearance offers slide, fade, or the
+  default slide-and-fade. The same choice applies to ordinary navigation and
+  non-shared predictive Back; shared-cover seeking retains its own bounds transition.
+  Same-depth page changes fade.
   Browse/More share a stable home-shell key; only their content slides 20dp and
-  fades over 220 ms. Preserve each tab's saveable key while the toolbar and
-  navigation remain mounted.
+  fades over 460 ms. Nondirectional content replacements retain the 220 ms fade.
+  Preserve each tab's saveable key while the toolbar and navigation remain mounted.
   Animation maps use identity-hashed payload holders, not full page data. Same-route
   updates refresh the holder's observable content without restarting a transition;
   route changes retain the outgoing snapshot and its saveable page key.
@@ -344,16 +457,21 @@ History, Updates, or Downloads items merely to fill four navigation slots.
 - Predictive Back keeps the full outgoing page opaque during drag. Scale reaches
   0.94, horizontal movement is capped at 28dp, vertical movement at 20dp, and the
   corner radius reaches 24dp. The destination remains still beneath it. Commit
-  continues toward the gesture's swipe edge and fades out over 260 ms, without
+  continues toward the gesture's swipe edge and fades out over 320 ms, without
   enlarging the outgoing page again. Cancellation restores its geometry over
-  220 ms. Only completion dispatches Back. Keep the preview mounted until the
+  320 ms. Only completion dispatches Back. Keep the preview mounted until the
   route observes the actual navigation change, then reuse the destination payload
   rather than replaying the ordinary slide/fade. A bounded wait prevents a blocked
   Back from leaving input disabled indefinitely. `EviloBackTransitionState` owns
   preview, not the MVI return stack. Disable page input during preview, preserve
   saveable page keys and active sessions, and reject stale gestures. Nested
   Reader/Details handlers take precedence; the catalog delegates to the home stack.
-  The root leaves Back unhandled for Android's system back-to-home animation.
+  Back received during an unfinished forward enter waits for its mounted transition
+  to settle, then returns once; canceled gestures leave that enter intact.
+  At root the first Back shows a localized exit prompt. A second within two seconds
+  exits; Android leaves that second native Back to the OS back-to-home animation.
+  Navigation, keyboard visibility, and foreground changes reset the prompt. Desktop
+  closes its window; web/iOS explain that the host window must be closed instead.
   Overlays retain Material dismissal behavior. Older devices and instant Back/Escape
   use the same completed-return action without gesture progress. App bars and primary
   navigation retain hidden system-inset padding so system-bar areas stay reserved.

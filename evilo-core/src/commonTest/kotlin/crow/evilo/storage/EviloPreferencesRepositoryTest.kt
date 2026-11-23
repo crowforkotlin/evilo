@@ -275,6 +275,8 @@ class EviloPreferencesRepositoryTest {
         assertEquals(legacy.pluginValues, restored.pluginValues)
         assertTrue(restored.mergeDuplicatePlugins)
         assertTrue(restored.preferredInstallations.isEmpty())
+        assertEquals("system", restored.selectedFontId)
+        assertTrue(restored.downloadedFontDigests.isEmpty())
     }
 
     @Test
@@ -331,6 +333,27 @@ class EviloPreferencesRepositoryTest {
         repository.pinDefaultInstallations(defaults)
         assertFailsWith<IllegalArgumentException> { repository.setPreferredInstallation("extra", "source:extra") }
         assertEquals(256, repository.currentSettings().preferredInstallations.size)
+    }
+
+    @Test
+    fun fontFieldsRoundTripWithoutChangingLegacySettingsAndRejectInvalidValues() = runTest {
+        val initial = EviloPreferences(showNsfw = true, mergeDuplicatePlugins = false,
+            pluginValues = mapOf("one" to PluginValues(4, mapOf("setting" to "retained"))))
+        val data = MemoryDataStore(initial)
+        val repository = EviloPreferencesRepository(data)
+        repository.recordDownloadedFont("hanchan-half-round", "a".repeat(64))
+        repository.selectFont("hanchan-half-round")
+        val reopened = EviloPreferencesCodec.decode(EviloPreferencesCodec.encode(data.data.first()))
+        assertEquals("hanchan-half-round", reopened.selectedFontId)
+        assertEquals(mapOf("hanchan-half-round" to "a".repeat(64)), reopened.downloadedFontDigests)
+        assertEquals(initial.pluginValues, reopened.pluginValues)
+        assertTrue(reopened.showNsfw)
+        assertFalse(reopened.mergeDuplicatePlugins)
+        assertFailsWith<IllegalArgumentException> { repository.selectFont("../font") }
+        assertFailsWith<IllegalArgumentException> { repository.recordDownloadedFont("hanchan-half-round", "invalid") }
+        repository.selectFont("system")
+        assertEquals("system", repository.currentSettings().selectedFontId)
+        assertEquals(reopened.downloadedFontDigests, repository.currentSettings().downloadedFontDigests)
     }
 
     @Serializable

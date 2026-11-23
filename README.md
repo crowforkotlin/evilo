@@ -48,8 +48,8 @@ UI uses `crow.evilo.app`, `crow.evilo.ui`, and `crow.evilo.feature.*` inside
 
 `evilo-app` supplies `App()` for every platform. Android calls it from
 `MainActivity`, desktop from `MainKt`, web through `WebApp()`, and iOS through
-`MainViewController`. `evilo-app` owns the teal light/dark palettes, the supplied
-ChillRoundM SemiBold font, typography, rounded shapes, and width limits. Compact
+`MainViewController`. `evilo-app` owns the teal light/dark palettes, SYSTEM DEFAULT
+and downloadable font selection, typography, rounded shapes, and width limits. Compact
 windows use Browse/More with a centered 64 dp circular content-selector FAB; at
 600 dp the same navigation moves to a rail. Page content is capped at 1200 dp
 and reading at 900 dp. Cards, search/filter controls, empty states, grouped
@@ -93,7 +93,7 @@ points, store usage, disposal, storage semantics, and browser setup.
 ## Current behavior and limits
 
 Browse is the installed-plugin entry point, not a catalog store. It shows local
-search, optional source filtering, and installed plugins grouped by source.
+search, optional source filtering, and a flat installed-plugin list with source captions.
 Rows contain an icon, name, compact labels, and a separate Info action. The row
 opens the installed plugin's works catalog directly; Info opens plugin details
 without connecting a works session. Blocked installations remain manageable.
@@ -105,18 +105,30 @@ settings. Installable, uninstalled catalog entries appear there, not in Browse.
 More contains Settings, Plugin Sources, Safety, and About. Settings groups Browse
 and content, Plugins and sources, Images, Appearance, Security, and About; raw
 installation management includes disabled sources and every installed copy.
-NSFW is hidden by default. Appearance and font rows describe the existing system
-theme and bundled ChillRoundM font, not unimplemented appearance switches.
+NSFW is hidden by default. Browse shows a flat installed-plugin list with source
+captions and a source filter, not collapsible source parents. Appearance persists
+system/light/dark mode, teal/Green Apple/Lavender/Midnight Dusk/Monochrome presets,
+and custom RGB accents chosen through visual hue/saturation/brightness controls.
+Theme options use miniature UI-preview cards; explicit selection reveals the new
+appearance through a circular mask from the selected control. Android 12+ supports
+dynamic colors; other platforms and
+older Android use teal for that option. Appearance -> Fonts opens a separate page
+with SYSTEM DEFAULT plus Download and Apply actions for ChillRoundM, ChillRoundF,
+and LXGW WenKai Lite Medium. Sizes use MB or KiB according to file size. Files and
+preferences persist across restarts; browser downloads require CORS and OPFS access.
 
 Duplicate merging defaults on and affects display only. Installed copies are
 grouped by signed plugin ID while every action retains `sourceId:pluginId`.
 The default source is an explicit saved choice or the oldest installation, never
 the mirror with the highest version. An unavailable default requires explicit
 source selection; search and single-source filtering do not change the default.
-Version floors and approved release metadata remain source-specific. Same-ID copies
-must use the same verified publisher identity; another publisher is blocked until
-all installed copies of that ID are uninstalled, including disabled copies.
-Third-party key/value data is isolated by public-key fingerprint and plugin ID.
+Version floors and approved release metadata remain source-specific. Independent
+sources may install same-ID copies from different publishers with separate release
+approval. A publisher change within one source is blocked with `PUBLISHER_CHANGED`
+until that source's copy is uninstalled; other sources' copies remain installed.
+Third-party key/value data is isolated by public-key fingerprint and plugin ID;
+same-publisher copies share values, and erasure waits for the last owner of that
+storage key. Equal source names display their distinct subscription URLs.
 The strictest known NSFW classification among installed sources applies to all copies.
 
 Installation requires explicit release review. Install stays on the management
@@ -143,9 +155,23 @@ Android predictive geometry in Flutter 3.44.2. App bars participate and the prev
 page stays still underneath. Completion restores the scale while fading out;
 ordinary button navigation keeps its slide/fade. Cancellation retains the current navigation
 state; completion dispatches the existing Back action. Search and saveable list
-positions remain attached to their page keys. Android explicitly enables system
-predictive Back; the root home page does not intercept back-to-home. Gesture
-rendering/device behavior has not been exercised for this change.
+positions remain attached to their page keys. Back during a forward enter waits
+for its mounted transition to finish, then returns automatically. Android enables
+system predictive Back. At root the first Back shows an exit prompt; a second
+within two seconds uses the OS back-to-home animation. Navigation/IME/foreground
+changes reset this prompt. Desktop can close its window; browsers/iOS cannot claim
+an unsupported host exit. Gesture/device behavior has not been exercised for this change.
+
+The portable reader supports continuous or paged vertical/horizontal reading,
+left-to-right/right-to-left direction, page/width image fit, theme/light/dark
+background, page indicator, chapter/page controls, and keyboard navigation. Its
+grouped settings sheet includes text size, line height, and margins. Settings persist
+independently of plugin storage. Long text is divided into bounded blocks; lazy
+items create image requests only while composed, with bounded decode sizes rather
+than original-resolution chapter-wide decoding. No persistent reading progress,
+offline downloads, library history, or built-in video player is implied; video
+streams still open through the external-player action. Performance is not measured
+for this revision.
 
 Images distinguish missing URLs, loading, HTTP/network failure, format failure,
 size limits, and disconnected sessions. Covers use compact states;
@@ -244,7 +270,8 @@ with their own private key and declare `signing` (Ed25519 `keyId` and 32-byte
 bytes. Signing may inherit from the plugin, but every release needs its own digest.
 Neither a subscription nor the declaration grants trust: users approve each new
 version and fingerprint before execution. A changed key is a publisher
-change, not a transparent update; same-ID installations must be uninstalled first.
+change, not a transparent update; the installation in that source must be
+uninstalled first. Independent sources can separately install the same ID.
 Unsigned packages remain rejected. All downloads must be served without redirects.
 Keep provider code, artifacts, and private keys outside evilo. Your provider
 repository's own documentation covers export commands.

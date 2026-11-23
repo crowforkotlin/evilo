@@ -13,7 +13,10 @@ evilo, source registration, or particular filename is required.
    The URL must return the JSON directly, not a repository page or a redirect.
    `plugin.json`, `plugins.json`, any other name, and URLs without `.json` work.
 3. In evilo, open Browse's Plugin Sources action, choose Add plugin source, paste
-   that URL, and subscribe. Open its source catalog, choose a plugin's details,
+   that URL, and subscribe. Re-adding the same URL is rejected, including host-case,
+   default-port, and empty-root-path equivalents. Different pointer URLs remain
+   independent subscriptions even when they reference the same index. Open its
+   source catalog, choose a plugin's details,
    review a compatible release, and install. Subscription alone
    does not create installed Browse entries or execute the listed plugins.
 
@@ -182,8 +185,13 @@ releases or override the new release instead. Approved installations keep their
 recorded metadata; changed normalized release metadata blocks opening and requires
 review, and signed descriptor checks still apply.
 
-Each third-party version requires a new explicit approval. A changed signing key
-is a publisher change, not a transparent update. Installed loads use their recorded
+Installations are keyed by `sourceId:pluginId`. Independent sources may install
+the same signed plugin ID from different publishers after separate, exact-release
+approval; one source's installation never replaces another's. A changed signing
+key within an installed source is a publisher change, not a transparent update:
+`PUBLISHER_CHANGED` blocks it until that source's copy is uninstalled. Copies in
+other sources need not be removed. Each third-party version requires a new explicit
+approval. Installed loads use their recorded
 verification identity and signed-manifest digest. Opens prefer cached signed bytes,
 still rechecking their signature and digest. A missing cache fetches again; changed
 remote bytes are rejected even when the same publisher signs them. Cached opens do
@@ -235,6 +243,13 @@ type without changing an older release's signed descriptor.
 Known NSFW classification updates also apply to existing installations. Opening
 such a plugin requires enabling the preference; this relies on publisher metadata,
 not automated content inspection or a parental-control guarantee.
+Display duplicate merging and saved default-source choices remain global to the
+signed plugin ID, including independently approved different-publisher copies;
+they grant no publisher trust and do not merge installations, floors, or KV.
+The default is the explicit selection or oldest installation, never the highest
+mirror version. An unavailable default requires explicit source selection. Equal
+source display names are distinguished by their subscription URLs (without query
+values); a remaining address collision includes the subscription ID.
 For installed copies of the same signed plugin ID, classification conservatively
 includes their recorded declarations and their current source metadata, even if
 one installed source is disabled. An uninstalled catalog's same-ID claim is not an
@@ -285,7 +300,10 @@ enforces:
 Redirects are not followed. The HTTP engine may add standard protocol headers.
 Plugin key/value storage is always available, isolated by publisher fingerprint
 and signed plugin ID, with limits of 1 MiB total, 256 entries, 64 KiB per value,
-and 128-character keys.
+and 128-character keys. Same-publisher copies across sources retain shared data;
+different publishers cannot access each other's values even when their plugin IDs
+match. Uninstall with data erasure deletes values only when no installation retains
+that publisher/plugin storage key. Source removal retains data.
 
 Protocol 1.0 capabilities currently include `media.catalog.v1`, `http.request.v1`,
 and `storage.kv.v1`. A missing required capability or a different protocol major

@@ -75,6 +75,7 @@ internal fun PluginSourcesScreen(state: PluginHomeState, dispatch: (PluginHomeIn
                         verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
+                            SourceAvatar(sourceName(state, source.id))
                             Column(Modifier.weight(1f)) {
                                 Text(sourceName(state, source.id), style = MaterialTheme.typography.titleMedium,
                                     maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -145,6 +146,7 @@ internal fun PluginSourceSettingsScreen(state: PluginHomeState, id: String, disp
     val source = state.catalog.subscriptions.firstOrNull { it.id == id } ?: return
     val clipboard = LocalClipboardManager.current
     val snapshot = state.catalog.snapshots.firstOrNull { it.subscription.id == id }
+    var checkRequest by rememberSaveable(id) { mutableStateOf(0) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(EviloLayout.PagePadding),
         verticalArrangement = Arrangement.spacedBy(EviloSpacing.Large)) {
         item {
@@ -169,19 +171,16 @@ internal fun PluginSourceSettingsScreen(state: PluginHomeState, id: String, disp
         item {
             EviloSettingsGroup(stringResource(Res.string.source_check_updates)) {
                 Column(Modifier.animateContentSize(EviloMotion.componentSpec()).padding(EviloSpacing.Large), verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
-                    SourceCheckStatus(state, id, detailed = true)
+                    SourceCheckStatus(state, id, detailed = true, requested = checkRequest)
                     snapshot?.let { Text(stringResource(Res.string.source_catalog_updated_at, it.catalog.updatedAt),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    OutlinedButton(onClick = { dispatch(PluginHomeIntent.RefreshSource(id)) }, modifier = Modifier.fillMaxWidth(),
+                    OutlinedButton(onClick = { checkRequest++; dispatch(PluginHomeIntent.RefreshSource(id)) }, modifier = Modifier.fillMaxWidth(),
                         enabled = source.enabled && !state.catalog.refreshing) {
                         Text(stringResource(Res.string.source_check_updates))
                     }
                 }
             }
         }
-        item { OutlinedButton(onClick = { dispatch(PluginHomeIntent.ShowSourceCatalog(id)) }, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(Res.string.home_filter_all))
-        } }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(EviloSpacing.Medium)) {
                 Text(stringResource(Res.string.source_remove_description), style = MaterialTheme.typography.bodySmall,
@@ -197,11 +196,11 @@ internal fun PluginSourceSettingsScreen(state: PluginHomeState, id: String, disp
 }
 
 @Composable
-internal fun SourceCheckStatus(state: PluginHomeState, id: String, detailed: Boolean = false) {
+internal fun SourceCheckStatus(state: PluginHomeState, id: String, detailed: Boolean = false, showProgress: Boolean = true, requested: Int = 0) {
     val check = state.catalog.sourceChecks[id]
     val snapshot = state.catalog.snapshots.firstOrNull { it.subscription.id == id }
-    if (check?.running == true) Text(stringResource(Res.string.source_checking), style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.primary)
+    val checking = rememberMinimumSourceCheck(check?.running == true, id, requested = requested + (check?.requestId ?: 0))
+    SourceCheckIndicator(checking && showProgress)
     sourceCheckError(check, snapshot)?.let { Text(it, style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.error) }
     if (detailed) Text(check?.lastSuccessAt?.let { stringResource(Res.string.source_checked_at, it) }

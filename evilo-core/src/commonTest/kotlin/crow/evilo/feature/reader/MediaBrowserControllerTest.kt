@@ -16,6 +16,7 @@ import crow.evilo.plugin.api.PluginResult
 import crow.evilo.plugin.api.SourceRequest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -38,7 +39,7 @@ class MediaBrowserControllerTest {
                 else -> error("Unexpected test operation.")
             }
         }
-        val controller = MediaBrowserController(session, MediaKind.MANGA, this)
+        val controller = MediaBrowserController(session, MediaKind.MANGA, this, StandardTestDispatcher(testScheduler))
         try {
             controller.dispatch(MediaBrowserIntent.Search("retained"))
             runCurrent()
@@ -73,7 +74,7 @@ class MediaBrowserControllerTest {
                 else -> error("Unexpected test operation.")
             }
         }
-        val controller = MediaBrowserController(session, MediaKind.MANGA, this)
+        val controller = MediaBrowserController(session, MediaKind.MANGA, this, StandardTestDispatcher(testScheduler))
         try {
             controller.dispatch(MediaBrowserIntent.Search("catalog query"))
             runCurrent()
@@ -108,7 +109,7 @@ class MediaBrowserControllerTest {
                 else -> error("Unexpected test operation.")
             }
         }
-        val controller = MediaBrowserController(session, MediaKind.MANGA, this)
+        val controller = MediaBrowserController(session, MediaKind.MANGA, this, StandardTestDispatcher(testScheduler))
         try {
             controller.dispatch(MediaBrowserIntent.Search("kept query"))
             runCurrent()
@@ -141,7 +142,7 @@ class MediaBrowserControllerTest {
                 else -> error("Unexpected test operation.")
             }
         }
-        val controller = MediaBrowserController(session, MediaKind.MANGA, this)
+        val controller = MediaBrowserController(session, MediaKind.MANGA, this, StandardTestDispatcher(testScheduler))
         try {
             controller.dispatch(MediaBrowserIntent.OpenItem(selected))
             runCurrent()
@@ -172,7 +173,7 @@ class MediaBrowserControllerTest {
                 else -> PluginResult(items = listOf(item("a"), item("b")))
             }
         }
-        val controller = MediaBrowserController(session, MediaKind.MANGA, this)
+        val controller = MediaBrowserController(session, MediaKind.MANGA, this, StandardTestDispatcher(testScheduler))
         try {
             controller.dispatch(MediaBrowserIntent.Search("kept query"))
             runCurrent()
@@ -201,7 +202,7 @@ class MediaBrowserControllerTest {
                 withContext(NonCancellable) { delayed.await() }
             } else PluginResult(items = listOf(item("new")))
         }
-        val controller = MediaBrowserController(session, MediaKind.MANGA, this)
+        val controller = MediaBrowserController(session, MediaKind.MANGA, this, StandardTestDispatcher(testScheduler))
         try {
             controller.dispatch(MediaBrowserIntent.Search("old"))
             runCurrent()
@@ -226,7 +227,7 @@ class MediaBrowserControllerTest {
             if (operation.page == 1) PluginResult(items = listOf(item("a")), hasNextPage = true)
             else PluginResult(items = listOf(item("a"), item("b")))
         }
-        val controller = MediaBrowserController(session, MediaKind.MANGA, this)
+        val controller = MediaBrowserController(session, MediaKind.MANGA, this, StandardTestDispatcher(testScheduler))
         try {
             controller.dispatch(MediaBrowserIntent.Search(""))
             runCurrent()
@@ -259,7 +260,7 @@ class MediaBrowserControllerTest {
                 else -> error("Unexpected test operation.")
             }
         }
-        val controller = MediaBrowserController(session, MediaKind.MANGA, this)
+        val controller = MediaBrowserController(session, MediaKind.MANGA, this, StandardTestDispatcher(testScheduler))
         try {
             controller.dispatch(MediaBrowserIntent.OpenItem(selected))
             runCurrent()
@@ -281,6 +282,43 @@ class MediaBrowserControllerTest {
             controller.close()
         }
         assertEquals(1, session.closeCalls)
+    }
+
+    @Test
+    fun switchingChaptersClearsPriorContentAndBackClearsPreparedTextWithoutSearching() = runTest {
+        val selected = item("work")
+        val chapters = listOf(MediaChapter(selected.id, "one", "One", "https://media.example/one"),
+            MediaChapter(selected.id, "two", "Two", "https://media.example/two"))
+        val gate = CompletableDeferred<PluginResult>()
+        var searchCalls = 0
+        val session = FakeSession { operation ->
+            when (operation.operation) {
+                PluginOperationKind.SEARCH -> { searchCalls++; PluginResult(items = listOf(selected)) }
+                PluginOperationKind.DETAILS -> PluginResult(details = selected)
+                PluginOperationKind.CHAPTERS -> PluginResult(chapters = chapters)
+                PluginOperationKind.CONTENT -> if (operation.chapter == chapters[0]) PluginResult(content = MediaContent(text = "a".repeat(6000)))
+                    else gate.await()
+                else -> error("Unexpected test operation.")
+            }
+        }
+        val controller = MediaBrowserController(session, MediaKind.MANGA, this, StandardTestDispatcher(testScheduler))
+        try {
+            controller.dispatch(MediaBrowserIntent.Search("retained")); runCurrent()
+            controller.dispatch(MediaBrowserIntent.OpenItem(selected)); runCurrent()
+            controller.dispatch(MediaBrowserIntent.OpenChapter(0)); runCurrent()
+            assertEquals(3, controller.state.value.readerTextBlocks.size)
+            controller.dispatch(MediaBrowserIntent.OpenChapter(1)); runCurrent()
+            assertTrue(controller.state.value.busy)
+            assertNull(controller.state.value.content)
+            assertTrue(controller.state.value.readerTextBlocks.isEmpty())
+            gate.complete(PluginResult(content = MediaContent(text = "second"))); runCurrent()
+            assertEquals("second", controller.state.value.content?.text)
+            assertEquals(listOf(ReaderTextBlock(0, 6)), controller.state.value.readerTextBlocks)
+            controller.dispatch(MediaBrowserIntent.Back); runCurrent()
+            assertTrue(controller.state.value.readerTextBlocks.isEmpty())
+            assertEquals(chapters, controller.state.value.chapters)
+            assertEquals(1, searchCalls)
+        } finally { gate.complete(PluginResult()); controller.close() }
     }
 
     private class FakeSession(handler: suspend (PluginOperation) -> PluginResult) : MediaSourceSession {

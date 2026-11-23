@@ -50,6 +50,19 @@ class EviloTransitionPayloadTest {
     }
 
     @Test
+    fun backDuringEnterReusesTheMountedOutgoingHolder() {
+        val first = UnhashablePage("catalog")
+        val details = UnhashablePage("details")
+        val cache = EviloTransitionPayloadCache(first) { it.route }
+        val mounted = cache.target(first)
+        cache.target(details)
+
+        assertSame(mounted, cache.backTarget(UnhashablePage("catalog")))
+        assertSame(first, mounted.value)
+        assertSame(mounted, cache.target(UnhashablePage("catalog")))
+    }
+
+    @Test
     fun committedPreviewIsReusedWhenTheStorePublishesItsDestination() {
         val current = UnhashablePage("current")
         val previous = UnhashablePage("previous")

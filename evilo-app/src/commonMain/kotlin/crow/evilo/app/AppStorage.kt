@@ -40,6 +40,7 @@ internal class AppStorage(
     val manifests: PluginManifestCache,
     private val lifetime: Job? = null,
     private val closeBackend: suspend () -> Unit = {},
+    val fonts: crow.evilo.font.FontFiles = PreviewFontFiles(),
 ) {
     private val closeOperations = Mutex()
     private var closed = false
@@ -63,6 +64,7 @@ internal suspend fun createAppStorage(
     database: EviloDatabase,
     parentScope: CoroutineScope,
     access: Mutex? = null,
+    fonts: crow.evilo.font.FontFiles = PreviewFontFiles(),
     afterDatabaseClose: suspend () -> Unit = {},
 ): AppStorage {
     val lifetime = SupervisorJob(parentScope.coroutineContext[Job])
@@ -72,9 +74,9 @@ internal suspend fun createAppStorage(
         access?.lock()
         acquired = access != null
         val preferences = DataStoreFactory.create(storage = storage, scope = CoroutineScope(Dispatchers.Default + lifetime))
-        return AppStorage(preferences, database.catalogs(), database.manifests(), lifetime) {
+        return AppStorage(preferences, database.catalogs(), database.manifests(), lifetime, closeBackend = {
             closeResources({ database.close() }, { afterDatabaseClose() }, { if (acquired) access?.unlock() })
-        }
+        }, fonts = fonts)
     } catch (failure: Throwable) {
         try { closeResources({ lifetime.cancelAndJoin() }, { database.close() }, { afterDatabaseClose() },
             { if (acquired) access?.unlock() }) }

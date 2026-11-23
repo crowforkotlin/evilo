@@ -10,6 +10,7 @@ import crow.evilo.plugin.catalog.PluginBlock
 import crow.evilo.plugin.catalog.PluginBlockCode
 import crow.evilo.plugin.catalog.PluginRelease
 import crow.evilo.plugin.catalog.PluginRepositoryState
+import crow.evilo.plugin.catalog.PluginSigningIdentity
 import crow.evilo.plugin.catalog.catalogPlugin
 import crow.evilo.plugin.catalog.catalogRelease
 import crow.evilo.plugin.catalog.pluginCatalog
@@ -122,6 +123,52 @@ class BrowseProjectionTest {
         assertEquals(3, projectBrowse(state.copy(mergeDuplicatePlugins = false), entries).count)
         assertEquals(3, state.installed.size)
         assertFalse(merged.items.any { it.entry.plugin.name == unverified.plugin.name })
+    }
+
+    @Test
+    fun differentPublishersMergeOnlyForDisplayAndKeepExplicitSourceSelection() {
+        val a = entry("a")
+        val thirdParty = catalogRelease().copy(signing = PluginSigningIdentity("publisher-test", "02".repeat(32)), manifestSha256 = "a".repeat(64))
+        val b = entry("b", catalogPlugin(listOf(thirdParty)))
+        val entries = listOf(a, b).associateBy { it.key }
+        val state = catalog(listOf(a, b)).copy(preferredInstallations = mapOf(a.plugin.id to b.key))
+        val merged = projectBrowse(state, entries).items.single()
+        assertEquals(b.key, merged.installationKey)
+        assertEquals(setOf(a.key, b.key), merged.installedKeys.toSet())
+        assertTrue(merged.releaseConflict)
+        assertEquals(2, projectBrowse(state.copy(mergeDuplicatePlugins = false), entries).count)
+        assertEquals(a.key, projectBrowse(state, entries, sourceId = "a").items.single().installationKey)
+        assertEquals(b.key, state.preferredInstallations[a.plugin.id])
+        val disabled = state.copy(subscriptions = state.subscriptions.map { it.copy(enabled = it.id != "b") })
+        assertTrue(projectBrowse(disabled, entries).items.single().needsSourceChoice)
+        val hidden = state.copy(snapshots = state.snapshots.map { snapshot ->
+            if (snapshot.subscription.id == "b") snapshot.copy(catalog = snapshot.catalog.copy(
+                plugins = snapshot.catalog.plugins.map { it.copy(nsfw = true) })) else snapshot
+        })
+        assertEquals(BrowseEmptyReason.NSFW_HIDDEN, projectBrowse(hidden, entries).emptyReason)
+    }
+
+    @Test
+    fun duplicateSourceNamesIncludeTheirDistinctAddressesInGroupsAndSearch() {
+        val a = entry("a", sourceName = "Local plugins")
+        val b = entry("b", sourceName = "Local plugins")
+        val entries = listOf(a, b).associateBy { it.key }
+        val state = catalog(listOf(a, b)).copy(mergeDuplicatePlugins = false)
+        assertEquals("Local plugins (https://a.example.com/catalog)", state.sourceDisplayName("a"))
+        assertEquals("Local plugins (https://b.example.com/catalog)", state.sourceDisplayName("b"))
+        val projected = projectBrowse(state, entries)
+        assertEquals(listOf(state.sourceDisplayName("a"), state.sourceDisplayName("b")), projected.groups.map { it.name })
+        assertEquals(b.key, projectBrowse(state, entries, query = "b.example.com").items.single().installationKey)
+        val sameHost = state.copy(subscriptions = state.subscriptions.map {
+            it.copy(url = "http://127.0.0.1:8080/${it.id}.json")
+        })
+        assertEquals("Local plugins (http://127.0.0.1:8080/a.json)", sameHost.sourceDisplayName("a"))
+        assertEquals("Local plugins (http://127.0.0.1:8080/b.json)", sameHost.sourceDisplayName("b"))
+        val queryVariants = state.copy(subscriptions = state.subscriptions.map {
+            it.copy(url = "https://local.example.com/catalog?channel=${it.id}")
+        })
+        assertEquals("Local plugins (https://local.example.com/catalog) [a]", queryVariants.sourceDisplayName("a"))
+        assertEquals("Local plugins (https://local.example.com/catalog) [b]", queryVariants.sourceDisplayName("b"))
     }
 
     @Test

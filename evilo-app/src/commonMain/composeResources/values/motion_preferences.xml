@@ -1,0 +1,7 @@
+<resources>
+    <string name="motion_page_title">Page transitions</string>
+    <string name="motion_page_description">Choose smooth page movement without spring overshoot. System reduced-motion settings still apply.</string>
+    <string name="motion_page_slide">Slide</string>
+    <string name="motion_page_fade">Fade</string>
+    <string name="motion_page_slide_fade">Slide and fade</string>
+</resources>

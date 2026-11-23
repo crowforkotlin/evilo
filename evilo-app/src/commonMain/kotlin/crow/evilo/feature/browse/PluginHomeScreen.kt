@@ -1,6 +1,8 @@
 package crow.evilo.feature.browse
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -19,11 +21,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.ime
+import crow.evilo.ui.eviloImeVisible
+import crow.evilo.ui.eviloImeNestedScroll
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -45,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBarDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -61,6 +67,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -102,7 +109,6 @@ import crow.evilo.ui.EviloMotion
 import crow.evilo.ui.EviloPageTransition
 import crow.evilo.ui.EviloPredictiveBackHandler
 import crow.evilo.ui.rememberEviloBackTransition
-import crow.evilo.ui.EviloProgressIndicator
 import crow.evilo.ui.EviloSearchField
 import crow.evilo.ui.EviloSpacing
 import crow.evilo.ui.EviloToastHost
@@ -124,18 +130,33 @@ internal fun PluginHome() {
 }
 
 @Suppress("DEPRECATION")
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 private fun PluginHomeScreen(state: PluginHomeState, images: EviloImages, host: HostDescriptor, dispatch: (PluginHomeIntent) -> Unit) {
     val page = state.page
     val active = state.connection.active?.takeIf { page is HomePage.PluginBrowser && it.installationKey == page.key }
+    val themeRevealing = crow.evilo.ui.LocalEviloThemeReveal.current.running
+    val fullscreenOverlay = crow.evilo.ui.LocalEviloFullscreenOverlay.current
     val backEnabled = page != null || state.overlay != null
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val imeVisible = eviloImeVisible()
     val savedPages = rememberSaveableStateHolder()
     val backTransition = rememberEviloBackTransition(state, ::homeTransitionKey)
+    val navigationKey = state.pages to state.overlay
+    val back = crow.evilo.ui.rememberEviloBackAction(backTransition, state, navigationKey,
+        backEnabled && !imeVisible && !themeRevealing && !fullscreenOverlay.active) {
+        if (!themeRevealing && !fullscreenOverlay.active) dispatch(PluginHomeIntent.Back)
+    }
+    val closeBrowser = crow.evilo.ui.rememberEviloBackAction(backTransition, state, navigationKey,
+        page is HomePage.PluginBrowser && !imeVisible && !themeRevealing) { dispatch(PluginHomeIntent.ClosePlugin) }
+    val rootBack = crow.evilo.ui.rememberEviloRootBackAction(page == null && state.overlay == null,
+        listOf(state.destination, state.displayedKind, state.pages, state.overlay), imeVisible,
+        enabled = !backTransition.previewing && !themeRevealing && !fullscreenOverlay.active)
+    val pageDispatch: (PluginHomeIntent) -> Unit = { intent ->
+        if (intent == PluginHomeIntent.Back) back() else dispatch(intent)
+    }
     val previous = if (page != null && state.overlay == null) state.copy(pages = state.pages.dropLast(1),
         connection = if (page is HomePage.PluginBrowser) state.connection.copy(active = null, busy = false) else state.connection,
         actionError = null) else null
@@ -148,7 +169,7 @@ private fun PluginHomeScreen(state: PluginHomeState, images: EviloImages, host: 
     val browseAction = stringResource(Res.string.plugin_browse)
     val searchLabels = browseSearchLabels()
     LaunchedEffect(homePageKey(state), backTransition.previewing) {
-        if (page !is HomePage.PluginBrowser && !backTransition.previewing) {
+        if (page !is HomePage.PluginBrowser && !backTransition.previewing && !themeRevealing && !fullscreenOverlay.active) {
             focusManager.clearFocus(force = true)
             keyboard?.hide()
             focus.requestFocus()
@@ -169,13 +190,19 @@ private fun PluginHomeScreen(state: PluginHomeState, images: EviloImages, host: 
             else -> null
         }
     }
-    EviloPredictiveBackHandler(backEnabled, backTransition, state, previous,
-        navigationKey = state.pages to state.overlay, onBack = { dispatch(PluginHomeIntent.Back) })
+    EviloPredictiveBackHandler(backEnabled && !imeVisible && !themeRevealing && !fullscreenOverlay.active, backTransition, state, previous,
+        navigationKey = navigationKey, onBack = {
+            if (!themeRevealing && !fullscreenOverlay.active) dispatch(PluginHomeIntent.Back)
+        })
+    // One shared layout spans both mounted settings pages, not one layout per endpoint.
+    SharedTransitionLayout {
+    CompositionLocalProvider(crow.evilo.feature.settings.LocalSettingsSharedTransitionScope provides this) {
     // One stable focus target avoids requesting focus through both animated page copies.
     EviloPageTransition(state, contentKey = ::homeTransitionKey, depth = { it.pages.size },
         modifier = Modifier.onPreviewKeyEvent {
-            if (!backTransition.previewing && backEnabled && active == null && it.key == Key.Escape && it.type == KeyEventType.KeyUp) {
-                dispatch(PluginHomeIntent.Back)
+            if (!backTransition.previewing && !imeVisible && active == null && it.key == Key.Escape && it.type == KeyEventType.KeyUp) {
+                if (fullscreenOverlay.active) fullscreenOverlay.dismiss()
+                else if (backEnabled) back() else rootBack()
                 true
             } else false
         }.focusRequester(focus).focusable(), label = "home-page", backState = backTransition) { displayed ->
@@ -189,24 +216,32 @@ private fun PluginHomeScreen(state: PluginHomeState, images: EviloImages, host: 
                 modifier = Modifier.eviloTransitionInput(expanded && page !is HomePage.PluginBrowser),
                 enter = fadeIn(EviloMotion.componentSpec()) + expandHorizontally(EviloMotion.spatialSpec(), expandFrom = Alignment.Start),
                 exit = fadeOut(EviloMotion.exitSpec()) + shrinkHorizontally(EviloMotion.spatialSpec(), shrinkTowards = Alignment.Start)) {
-                ExpandedHomeNavigation(state.destination, state.catalog.selectedKind,
+                ExpandedHomeNavigation(state.destination, state.displayedKind,
                     { dispatch(PluginHomeIntent.Navigate(it)) }, { dispatch(PluginHomeIntent.ShowContentKinds) })
             }
             Scaffold(Modifier.weight(1f).fillMaxHeight(), containerColor = Color.Transparent,
+                contentWindowInsets = NavigationBarDefaults.windowInsets.only(
+                    androidx.compose.foundation.layout.WindowInsetsSides.Horizontal +
+                        androidx.compose.foundation.layout.WindowInsetsSides.Bottom),
                 topBar = {
-                    // Keep system insets even when the animated app-bar content has zero height.
-                    Box(Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets)) {
-                        EviloBarTransition(page !is HomePage.PluginBrowser) {
-                            HomeAppBar(state, dispatch)
+                    if (page !is HomePage.PluginBrowser) {
+                        // Paint first, then inset the controls. Transparent Android bars now
+                        // reveal this same surface, not an unrelated padded parent background.
+                        Surface(color = MaterialTheme.colorScheme.surface,
+                            shadowElevation = if (imeVisible) EviloElevation.Flat else EviloElevation.AppBar) {
+                            Box(Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets)) {
+                                EviloBarTransition(!imeVisible) { HomeAppBar(state, pageDispatch) }
+                            }
                         }
                     }
+                    // The browser/reader owns its status-bar area; do not consume it here.
                 },
                 bottomBar = {
                     Box(Modifier.fillMaxWidth()) {
                         // Reserve hidden-bar insets without consuming the NavigationBar's painted padding.
                         Spacer(Modifier.fillMaxWidth().windowInsetsPadding(NavigationBarDefaults.windowInsets))
                         EviloBarTransition(!expanded && page == null && !imeVisible, alignment = Alignment.Bottom) {
-                            CompactHomeNavigation(state.destination, state.catalog.selectedKind,
+                            CompactHomeNavigation(state.destination, state.displayedKind,
                                 { dispatch(PluginHomeIntent.Navigate(it)) }, { dispatch(PluginHomeIntent.ShowContentKinds) })
                         }
                     }
@@ -227,16 +262,11 @@ private fun PluginHomeScreen(state: PluginHomeState, images: EviloImages, host: 
                                         direction = { from, to -> to.destination.ordinal.compareTo(from.destination.ordinal) }) { root ->
                                         savedPages.SaveableStateProvider("root:${root.destination}") {
                                             when (root.destination) {
-                                                HomeDestination.BROWSE -> EviloContentTransition(root.catalog.selectedKind, label = "browse-kind") {
+                                                HomeDestination.BROWSE -> EviloContentTransition(root.displayedKind, label = "browse-kind") {
                                                     kind -> savedPages.SaveableStateProvider("browse:$kind") {
-                                                        val projection = remember(root.entries, root.catalog, kind,
-                                                            root.query, root.browseSourceId, searchLabels) {
-                                                            projectBrowse(root.catalog.copy(selectedKind = kind),
-                                                                root.entries, kind, root.query, root.browseSourceId, searchLabels)
-                                                        }
-                                                        PluginBrowseScreen(root.copy(catalog = root.catalog.copy(selectedKind = kind),
-                                                            browse = projection), images, dispatch,
-                                                            enabled = kind == root.catalog.selectedKind)
+                                                        val projection = root.browseByKind[kind] ?: root.browse
+                                                        PluginBrowseScreen(root.copy(browse = projection), images, dispatch,
+                                                            enabled = kind == root.displayedKind, displayedKind = kind)
                                                     }
                                                 }
                                                 HomeDestination.MORE -> PluginMoreScreen(root, dispatch)
@@ -250,31 +280,31 @@ private fun PluginHomeScreen(state: PluginHomeState, images: EviloImages, host: 
                                     is HomePage.PluginDetail -> displayed.entries[displayedPage.key]?.let { PluginDetailScreen(displayed, it, images, dispatch) }
                                     is HomePage.ChooseSource -> ChoosePluginSourceScreen(displayed, displayedPage.pluginId, images, dispatch)
                                     HomePage.InstalledPlugins -> InstalledPluginsScreen(displayed, images, dispatch)
-                                    is HomePage.Settings -> SettingsScreen(displayed, displayedPage.section, host, dispatch)
+                                    is HomePage.Settings -> SettingsScreen(displayed, displayedPage.section, host, pageDispatch)
                                     HomePage.Safety -> AppSafetyScreen()
                                     HomePage.About -> AppAboutScreen(host)
                                     is HomePage.PluginBrowser -> {
                                         val installation = displayed.catalog.installed.firstOrNull { it.key == displayedPage.key }
                                         val entry = displayed.entries[displayedPage.key]
                                         MediaBrowserRoute(active?.session, displayed.catalog.selectedKind,
-                                            onClose = { dispatch(PluginHomeIntent.ClosePlugin) },
+                                            onClose = closeBrowser,
                                             onReopen = { dispatch(PluginHomeIntent.OpenPlugin(displayedPage.key, rememberSource = false)) },
                                             onPluginDetails = { dispatch(PluginHomeIntent.ManagePlugin(displayedPage.key)) },
                                             pluginName = installation?.plugin?.name ?: entry?.plugin?.name.orEmpty(),
                                             pluginVersion = installation?.release?.version ?: entry?.installation?.release?.version.orEmpty(),
                                             connecting = displayed.connection.busy || (active == null && displayed.connection.error == null),
                                             connectionError = displayed.connection.error,
-                                            loadTimings = displayed.connection.loadTimings)
+                                            loadTimings = displayed.connection.loadTimings, installationKey = displayedPage.key)
                                     }
                                 }
                             }
                         }
-                    EviloProgressIndicator(page !is HomePage.PluginBrowser && active == null && !state.connection.busy && (state.changing || state.catalog.refreshing),
-                        Modifier.align(Alignment.TopCenter).widthIn(max = EviloLayout.ContentMaxWidth).fillMaxWidth())
                     Box(Modifier.fillMaxSize()) { EviloToastHost(toasts, expanded) }
                 }
             }
         }
+    }
+    }
     }
     }
     when (val overlay = state.overlay) {
@@ -289,7 +319,7 @@ private fun PluginHomeScreen(state: PluginHomeState, images: EviloImages, host: 
             PluginReleaseReviewDialog(entry, overlay.release, !state.canMutate,
                 blocked = if (choice == null) stringResource(Res.string.plugin_release_changed) else pluginBlockLabel(choice.block) ?: choice.blocked,
                 openAfterInstall = overlay.openAfterInstall,
-                sharedPluginData = state.catalog.installed.any { it.plugin.id == entry.plugin.id },
+                sharedPluginData = choice?.sharedPluginData == true,
                 onDismiss = { dispatch(PluginHomeIntent.DismissOverlay) },
                 onApprove = { publisherApproved -> dispatch(PluginHomeIntent.ApproveInstall(overlay, publisherApproved)) })
         }
@@ -309,9 +339,11 @@ private fun homePageKey(state: PluginHomeState): String = state.page?.toString()
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeAppBar(state: PluginHomeState, dispatch: (PluginHomeIntent) -> Unit) {
-    TopAppBar(title = { EviloContentTransition(pageTitle(state), label = "home-title") {
-            Text(it, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        } },
+    Surface(color = MaterialTheme.colorScheme.surface) {
+    TopAppBar(title = {
+            crow.evilo.ui.EviloAnimatedText(pageTitle(state), style = MaterialTheme.typography.titleLarge,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, label = "home-title")
+        },
         navigationIcon = { AnimatedVisibility(state.page != null,
             enter = fadeIn(EviloMotion.componentSpec()) + expandHorizontally(EviloMotion.componentSpec(), expandFrom = Alignment.Start),
             exit = fadeOut(EviloMotion.exitSpec()) + shrinkHorizontally(EviloMotion.componentSpec(), shrinkTowards = Alignment.Start)) {
@@ -337,7 +369,7 @@ private fun HomeAppBar(state: PluginHomeState, dispatch: (PluginHomeIntent) -> U
                 }
                 is HomePage.SourceCatalog -> {
                     IconButton(onClick = { dispatch(PluginHomeIntent.ShowContentKinds) }) {
-                        Icon(EviloIcons.kind(state.catalog.selectedKind), stringResource(Res.string.home_select_kind))
+                        Icon(EviloIcons.kind(state.displayedKind), stringResource(Res.string.home_select_kind))
                     }
                     IconButton(onClick = { dispatch(PluginHomeIntent.RefreshSource(page.id)) },
                         enabled = !state.catalog.refreshing && state.catalog.subscriptions.any { it.id == page.id && it.enabled }) {
@@ -345,9 +377,17 @@ private fun HomeAppBar(state: PluginHomeState, dispatch: (PluginHomeIntent) -> U
                     }
                     IconButton(onClick = { dispatch(PluginHomeIntent.ShowSourceSettings(page.id)) }) { Icon(EviloIcons.Settings, stringResource(Res.string.source_settings)) }
                 }
+                is HomePage.PluginDetail -> state.entries[page.key]?.let { entry ->
+                    OutlinedButton(onClick = { dispatch(PluginHomeIntent.RefreshSource(entry.sourceId)) },
+                        enabled = !state.catalog.refreshing && state.catalog.sourceChecks[entry.sourceId]?.running != true && state.catalog.subscriptions.any {
+                            it.id == entry.sourceId && it.enabled
+                        }) { Text(stringResource(Res.string.source_check_updates)) }
+                }
                 else -> Unit
             }
-        }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent))
+        }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+        windowInsets = WindowInsets(0, 0, 0, 0))
+    }
 }
 
 @Composable
@@ -367,20 +407,36 @@ private fun pageTitle(state: PluginHomeState): String = when (val page = state.p
 }
 
 @Composable
-private fun PluginBrowseScreen(state: PluginHomeState, images: EviloImages, dispatch: (PluginHomeIntent) -> Unit, enabled: Boolean = true) {
+@OptIn(ExperimentalLayoutApi::class)
+private fun PluginBrowseScreen(state: PluginHomeState, images: EviloImages, dispatch: (PluginHomeIntent) -> Unit, enabled: Boolean = true,
+    displayedKind: crow.evilo.model.MediaKind = state.displayedKind) {
+    val history = crow.evilo.ui.LocalEviloSearchHistory.current
+    val historyEntries = history?.entries?.collectAsState()?.value
+        ?.get(crow.evilo.search.SearchHistoryScope.Browse).orEmpty()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val padding = if (maxWidth >= EviloLayout.ExpandedBreakpoint) EviloLayout.WidePagePadding else EviloLayout.PagePadding
-        LazyVerticalGrid(GridCells.Adaptive(EviloLayout.PluginCardMinWidth), Modifier.fillMaxSize(), contentPadding = PaddingValues(padding),
+        LazyVerticalGrid(GridCells.Adaptive(EviloLayout.PluginCardMinWidth), Modifier.fillMaxSize().eviloImeNestedScroll(), contentPadding = PaddingValues(padding),
             horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Large), verticalArrangement = Arrangement.spacedBy(EviloSpacing.Medium)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
-                        EviloSearchField(state.query, { dispatch(PluginHomeIntent.Search(it)) }, stringResource(Res.string.browse_search_installed), Modifier.weight(1f), enabled = enabled)
+                        EviloSearchField(state.query, { dispatch(PluginHomeIntent.Search(it)) }, stringResource(Res.string.browse_search_installed), Modifier.weight(1f), enabled = enabled,
+                            historyScope = crow.evilo.search.SearchHistoryScope.Browse, showHistory = false)
                         val filterDescription = state.browseSourceId?.let { sourceName(state, it) } ?: stringResource(Res.string.browse_all_sources)
                         IconButton(onClick = { dispatch(PluginHomeIntent.ShowBrowseSources) }, enabled = enabled, modifier = Modifier.semantics { stateDescription = filterDescription }) {
                             Icon(EviloIcons.Tune, stringResource(Res.string.browse_filter_source),
                                 tint = if (state.browseSourceId != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                    }
+                    AnimatedVisibility(enabled && crow.evilo.ui.LocalEviloPageActive.current && historyEntries.isNotEmpty(),
+                        enter = fadeIn(EviloMotion.componentSpec()), exit = fadeOut(EviloMotion.exitSpec())) {
+                        if (history != null) crow.evilo.ui.EviloSearchHistoryChips(historyEntries,
+                            onPick = { term ->
+                                dispatch(PluginHomeIntent.Search(term))
+                                history.record(crow.evilo.search.SearchHistoryScope.Browse, term)
+                            },
+                            onRemove = { history.remove(crow.evilo.search.SearchHistoryScope.Browse, it) },
+                            onClear = { history.clear(crow.evilo.search.SearchHistoryScope.Browse) })
                     }
                     state.browseSourceId?.let { Text(sourceName(state, it), style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -392,14 +448,10 @@ private fun PluginBrowseScreen(state: PluginHomeState, images: EviloImages, disp
                     }
                 }
             }
+            if (state.browse.count > 0) item(key = "installed-heading", span = { GridItemSpan(maxLineSpan) }) {
+                Text(stringResource(Res.string.browse_installed_heading), style = MaterialTheme.typography.titleMedium)
+            }
             state.browse.groups.forEach { group ->
-                item(key = "group:${group.sourceId}", span = { GridItemSpan(maxLineSpan) }) {
-                    val sourceId = group.sourceId
-                    val name = group.name ?: sourceId?.let { sourceName(state, it) } ?: stringResource(Res.string.browse_pending_source)
-                    if (sourceId != null) TextButton(onClick = { dispatch(PluginHomeIntent.ShowSourceCatalog(sourceId)) }, enabled = enabled) {
-                        Text(stringResource(Res.string.browse_source_group, name, group.items.size), style = MaterialTheme.typography.titleMedium)
-                    } else Text(stringResource(Res.string.browse_source_group, name, group.items.size), style = MaterialTheme.typography.titleMedium)
-                }
                 items(group.items, key = { it.key }) { row ->
                     val onUse = {
                         if (row.needsSourceChoice) dispatch(PluginHomeIntent.ChoosePluginSource(row.pluginId))
@@ -408,19 +460,22 @@ private fun PluginBrowseScreen(state: PluginHomeState, images: EviloImages, disp
                     PluginRow(row.entry, images, enabled = enabled && !state.changing, nsfw = row.nsfw,
                         modifier = Modifier.animateItem(fadeInSpec = EviloMotion.componentSpec(),
                             placementSpec = EviloMotion.spatialSpec(), fadeOutSpec = EviloMotion.exitSpec()),
+                        sourceCaption = row.sourceId?.let { stringResource(Res.string.browse_source_caption, sourceName(state, it)) }
+                            ?: stringResource(Res.string.browse_choose_source_caption),
                         status = if (row.needsSourceChoice) stringResource(Res.string.plugin_choose_source) else null,
                         onOpen = onUse, onSettings = {
                             dispatch(PluginHomeIntent.ManagePlugin(row.entry.key, rememberSourceOnOpen = !row.needsSourceChoice && state.browseSourceId == null))
                         })
                 }
             }
-            if (state.browse.count == 0) item(span = { GridItemSpan(maxLineSpan) }) { BrowseEmptyState(state, dispatch, enabled) }
+            if (state.browse.count == 0) item(span = { GridItemSpan(maxLineSpan) }) { BrowseEmptyState(state, dispatch, enabled, displayedKind) }
         }
     }
 }
 
 @Composable
-private fun BrowseEmptyState(state: PluginHomeState, dispatch: (PluginHomeIntent) -> Unit, enabled: Boolean) {
+private fun BrowseEmptyState(state: PluginHomeState, dispatch: (PluginHomeIntent) -> Unit, enabled: Boolean,
+    displayedKind: crow.evilo.model.MediaKind) {
     val ready = state.catalog.subscriptions.isNotEmpty()
     val title = when (state.browse.emptyReason) {
         BrowseEmptyReason.NO_INSTALLATIONS -> if (ready) Res.string.browse_sources_ready else Res.string.browse_empty_installed
@@ -438,7 +493,7 @@ private fun BrowseEmptyState(state: PluginHomeState, dispatch: (PluginHomeIntent
         BrowseEmptyReason.SOURCE_FILTER -> Res.string.browse_source_description
         else -> Res.string.home_no_matches_description
     }
-    EviloEmptyState(EviloIcons.kind(state.catalog.selectedKind), stringResource(title), stringResource(description), Modifier.fillMaxWidth()) {
+    EviloEmptyState(EviloIcons.kind(displayedKind), stringResource(title), stringResource(description), Modifier.fillMaxWidth()) {
         when (state.browse.emptyReason) {
             BrowseEmptyReason.NO_MATCHES, BrowseEmptyReason.SOURCE_FILTER -> TextButton(onClick = {
                 dispatch(PluginHomeIntent.Search("")); dispatch(PluginHomeIntent.SelectBrowseSource(null))
@@ -456,7 +511,8 @@ private fun InstalledPluginsScreen(state: PluginHomeState, images: EviloImages, 
     LazyVerticalGrid(GridCells.Adaptive(EviloLayout.PluginCardMinWidth), Modifier.fillMaxSize(), contentPadding = PaddingValues(EviloLayout.PagePadding),
         horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Large), verticalArrangement = Arrangement.spacedBy(EviloSpacing.Medium)) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            EviloSearchField(state.installedQuery, { dispatch(PluginHomeIntent.SearchInstalled(it)) }, stringResource(Res.string.browse_search_installed), Modifier.fillMaxWidth())
+            EviloSearchField(state.installedQuery, { dispatch(PluginHomeIntent.SearchInstalled(it)) }, stringResource(Res.string.browse_search_installed), Modifier.fillMaxWidth(),
+                historyScope = crow.evilo.search.SearchHistoryScope.InstalledPlugins)
         }
         if (projection.hiddenNsfw > 0) item(span = { GridItemSpan(maxLineSpan) }) {
             TextButton(onClick = { dispatch(PluginHomeIntent.ShowSettings(SettingsSection.BROWSE)) }) {
@@ -489,7 +545,8 @@ private fun InstalledPluginsScreen(state: PluginHomeState, images: EviloImages, 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PluginRow(entry: PluginEntry, images: EviloImages, enabled: Boolean, onOpen: () -> Unit, onSettings: () -> Unit,
-    compact: Boolean = true, nsfw: Boolean = entry.plugin.nsfw, status: String? = null, modifier: Modifier = Modifier) {
+    compact: Boolean = true, nsfw: Boolean = entry.plugin.nsfw, status: String? = null, modifier: Modifier = Modifier,
+    sourceCaption: String? = null) {
     val plugin = entry.plugin
     val colors = MaterialTheme.colorScheme
     val nameLines = if (LocalDensity.current.fontScale > 1.2f) 2 else 1
@@ -504,7 +561,8 @@ internal fun PluginRow(entry: PluginEntry, images: EviloImages, enabled: Boolean
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(EviloSpacing.ExtraSmall)) {
                     Text(plugin.name, style = MaterialTheme.typography.titleMedium, maxLines = nameLines, overflow = TextOverflow.Ellipsis)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small), verticalArrangement = Arrangement.spacedBy(EviloSpacing.ExtraSmall)) {
-                        PluginBadge(stringResource(if (plugin.overseas) Res.string.plugin_overseas else Res.string.plugin_domestic))
+                        PluginRegionBadge(plugin.overseas)
+                        if (entry.installation != null) PluginBadge(stringResource(Res.string.home_filter_installed), success = true)
                         if (nsfw) PluginBadge(stringResource(Res.string.plugin_nsfw), warning = true)
                         if (update) PluginBadge(stringResource(Res.string.plugin_update_available))
                         if (!nsfw && !update && languages.size == 1) PluginBadge(languages.single())
@@ -515,18 +573,12 @@ internal fun PluginRow(entry: PluginEntry, images: EviloImages, enabled: Boolean
                 }
             }
             if (!compact) Text(plugin.description, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(entry.installation?.let { stringResource(Res.string.plugin_installed_version, it.release.version) } ?: stringResource(Res.string.plugin_not_installed),
+            sourceCaption?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            if (entry.installation == null || !compact) Text(entry.installation?.let { stringResource(Res.string.plugin_installed_version, it.release.version) } ?: stringResource(Res.string.plugin_not_installed),
                 style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             (status ?: pluginBlockLabel(entry.openBlock))?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.error, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         }
-    }
-}
-
-@Composable
-internal fun PluginBadge(text: String, warning: Boolean = false) {
-    Surface(shape = MaterialTheme.shapes.small, color = if (warning) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer,
-        contentColor = if (warning) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant) {
-        Text(text, Modifier.padding(horizontal = EviloSpacing.Small, vertical = EviloSpacing.ExtraSmall), style = MaterialTheme.typography.labelSmall)
     }
 }
 

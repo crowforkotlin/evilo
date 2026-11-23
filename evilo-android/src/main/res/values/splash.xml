@@ -2,15 +2,30 @@
 <resources>
     <color name="evilo_startup_background">#F7FAF9</color>
     <color name="evilo_startup_primary">#006A6B</color>
+    <color name="evilo_navigation_bar">#1B1B1B</color>
     <style name="Theme.Evilo" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/evilo_startup_background</item>
         <item name="android:colorAccent">@color/evilo_startup_primary</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <!-- The API 26 resource clears the API 24-25 dark-icon fallback surface. -->
+        <item name="android:navigationBarColor">@color/evilo_navigation_bar</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
     </style>
     <style name="Theme.Evilo.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/evilo_startup_background</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/evilo_splash_wordmark</item>
         <item name="postSplashScreenTheme">@style/Theme.Evilo</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <!-- The API 26 resource clears the API 24-25 dark-icon fallback surface. -->
+        <item name="android:navigationBarColor">@color/evilo_navigation_bar</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
     </style>
 </resources>

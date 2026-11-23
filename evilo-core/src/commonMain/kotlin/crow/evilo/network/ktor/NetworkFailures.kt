@@ -15,6 +15,8 @@ internal inline fun requireNetwork(value: Boolean, violation: NetworkPolicyViola
 
 sealed class HttpTransportException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
+class HttpDownloadStatusException(val statusCode: Int) : HttpTransportException("Font download failed: HTTP $statusCode.")
+
 class HttpStatusException(val statusCode: Int) : HttpTransportException("Image request failed: HTTP $statusCode.")
 class HttpRedirectRejectedException(val statusCode: Int) : HttpTransportException("HTTP redirects are disabled: HTTP $statusCode.")
 class HttpOpaqueResponseException : HttpTransportException("An opaque browser response was rejected.")

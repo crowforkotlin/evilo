@@ -83,7 +83,8 @@ the old app. The app also pins the approved manifest digest per version, so a
 re-signed manifest must arrive as a new version — never as new bytes for an
 existing one.
 
-Installed plugins, their approval records, and publisher-scoped storage are
-keyed by publisher identity, so an app that changes its trusted key reports
-`A different publisher already owns this installed plugin ID` until the old copy
-is uninstalled.
+Installations and approvals retain `sourceId:pluginId`; plugin KV is selected by
+publisher identity and plugin ID. If changing the app's trusted key changes an
+installed source's publisher storage identity, the app reports `PUBLISHER_CHANGED`
+until that source's old copy is uninstalled. Independent sources may retain their
+own same-ID installations; different-publisher KV is never migrated or exposed.

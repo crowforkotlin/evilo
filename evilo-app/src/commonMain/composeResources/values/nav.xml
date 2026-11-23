@@ -1,0 +1,4 @@
+<resources>
+    <string name="navigation_back_again_exit">Press Back again within 2 seconds to exit</string>
+    <string name="navigation_close_window">Close this tab or window to leave the app</string>
+</resources>

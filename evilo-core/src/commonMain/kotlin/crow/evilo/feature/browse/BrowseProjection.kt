@@ -188,8 +188,4 @@ fun projectInstalledManagement(state: PluginHomeState): InstalledProjection {
     return InstalledProjection(groups, hidden.size)
 }
 
-fun PluginRepositoryState.sourceDisplayName(sourceId: String): String =
-    snapshots.firstOrNull { it.subscription.id == sourceId }?.catalog?.name
-        ?: (subscriptions.firstOrNull { it.id == sourceId }?.url ?: installed.firstOrNull { it.sourceId == sourceId }?.sourceUrl)
-            ?.substringAfter("://")?.substringBefore('/')?.substringBefore('?')
-        ?: sourceId
+fun PluginRepositoryState.sourceDisplayName(sourceId: String): String = sourceDisplayNames[sourceId] ?: sourceId

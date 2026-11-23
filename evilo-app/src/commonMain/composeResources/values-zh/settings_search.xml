@@ -1,0 +1,13 @@
+<resources>
+    <string name="settings_search_hint">搜索设置</string>
+    <string name="settings_search_results">%1$d 项匹配设置</string>
+    <string name="settings_search_empty">没有匹配的设置</string>
+    <string name="settings_search_target">%1$s · %2$s</string>
+    <string name="settings_search_return">返回设置搜索</string>
+    <string name="settings_search_clear">清除搜索</string>
+    <string name="search_history_title">搜索历史</string>
+    <string name="search_history_expand">展开全部历史</string>
+    <string name="search_history_collapse">收起历史</string>
+    <string name="search_history_clear">清空历史</string>
+    <string name="search_history_remove">删除历史记录 %1$s</string>
+</resources>

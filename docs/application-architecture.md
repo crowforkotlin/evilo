@@ -45,8 +45,12 @@ call global `startKoin()` from platform launchers or pages.
 
 `eviloCoreModule()` supplies the host descriptor, app-controlled trusted keys,
 typed DataStore, catalog DAO, host-only signed-manifest cache DAO, one Ktor client/transport, preferences repository,
-catalog repository, session factory, connection controller, and home store.
-`eviloUiModule()` supplies one `EviloImages` instance and Coil loader.
+catalog repository, session factory, connection controller, home store,
+`AppearanceSettingsStore`, and `ReaderSettingsStore`. The two settings stores
+restore before environment publication and have no Compose dependencies.
+`eviloUiModule()` supplies one `EviloImages` instance and Coil loader, the platform
+`FontFiles`, `AppFontLoader`, and `FontSettingsStore`. The font store restores saved
+files before the environment is published; SYSTEM DEFAULT needs no font download.
 `MediaBrowserController` is a Koin factory parameterized by session and media
 kind, not an application singleton.
 
@@ -59,15 +63,16 @@ installations and makes no requests when there are no installations. Explicit
 source refresh remains available through `PluginHomeIntent.Refresh`. Compose previews use explicit memory
 stores; production startup never silently switches to them after an error.
 Startup failures show their message and a retry action. `AppStartupSurface` stays
-mounted while storage/environment and required web fonts load, then fades out
+mounted while storage/environment and any saved downloaded font are restored, then fades out
 without a fixed delay. Android's native Core SplashScreen and iOS's launch storyboard
 precede this common surface; desktop uses the common surface in its existing
 window, and web uses matching HTML until Compose is ready. Pending Android LAN
 permission uses `AppStartup()` without opening storage or starting requests.
 
 One supervisor scope belongs to the environment. Normal disposal attempts every
-step in order: home store, connection controller, Coil, HTTP transport, app scope,
-DataStore/Room/backend, and Koin. `closeResources()` preserves later failures as
+step in order: home store, appearance store, reader settings store, font store,
+owned decoded font faces, connection controller,
+Coil, HTTP transport, app scope, DataStore/Room/backend, and Koin. `closeResources()` preserves later failures as
 suppressed exceptions rather than skipping the remaining resources. A startup
 retry waits for the previous environment to finish closing before opening the
 same DataStore files.
@@ -114,6 +119,11 @@ Local unsubmitted form text and version selection may remain Compose state.
   Catalog checks have a separate operation scope, so local search and navigation
   remain usable while refresh runs. Returning from Add Source or source selection
   cancels obsolete navigation-producing work, not unrelated preference commits.
+  Catalogue entry maps and per-kind Browse projections are prepared on Default;
+  connection/check/error-only emissions reuse them. Obsolete catalogue preparations
+  are not published. `pendingKind` gives immediate visual feedback after actual
+  sheet hide while the saved selection commits, then clears or rolls back on failure.
+  Source-qualified action keys and all verification policies remain unchanged.
 - `AppPluginController` owns installing/opening/closing signed media sessions and
   reports precheck, package verification, negotiation, and installation-recording
   phases. Approval rechecks the exact reviewed release against the current catalog.
@@ -133,8 +143,26 @@ Local unsubmitted form text and version selection may remain Compose state.
   starting another transition. Commit keeps the preview mounted until the route
   observes the navigation change and reuses the preview destination payload.
   It does not dispatch intents while swiping; cancellation restores the page and
-  completion commits Back only if the navigation key still matches. Catalog Back
-  delegates to the home handler, and the root does not intercept system exit.
+  completion commits Back only if the navigation key still matches. Back during a
+  mounted forward enter waits for idle before returning; canceled/stale requests
+  cannot discard that entry. App-bar/Escape and parent browser close use the queued
+  action, while predictive handlers receive raw navigation dispatch. Catalog Back
+  delegates to home. The first root Back shows an exit toast; an armed second
+  native Android Back uses OS exit. Desktop supplies window exit; unsupported hosts
+  show close-window guidance instead of claiming exit.
+- `AppearanceSettingsStore` and `ReaderSettingsStore` are app-owned preferences,
+  separate from source/session/plugin data. Protobuf fields 9–11 hold appearance;
+  field 12 holds normalized reader settings, without renumbering fields 1–8.
+  `ReaderScreen` uses lazy lists or pagers with explicit direction and bounded
+  image decode requests. Text-block preparation runs on Default; individual text
+  blocks cap Compose layout work. Only composed pages request images. Settings
+  persist, but reading progress/history/downloads are not implemented by this store.
+  `EviloThemeRevealHost` captures one in-memory root frame before an explicit theme
+  mutation, awaits its transient completion revision and first committed draw,
+  then reveals colors through a circular mask. It never mounts a second app/session
+  tree or exports a frame. Reduced motion, unavailable/oversized capture, failure,
+  resize, and disposal release or bypass the mask. App bars paint before status
+  padding; browser/reader own that area instead of a home parent spacer.
 - `LatestOperation` cancels obsolete jobs and waits for their operation mutex
   before replacements execute. Generation checks prevent old failure/finalization
   callbacks from changing the new operation's state. Explicit `cancel()` preserves
@@ -310,10 +338,15 @@ Removed-source preference tombstones remain while another installed copy
 exists, requiring explicit selection; preferences are pruned only when no copy of
 that signed ID remains. This does not alter Room installation keys or merge floors.
 
-Room and DataStore do not share a transaction. Last-installation uninstall first
-atomically removes the installation and records pending KV deletion in Room,
-then erases DataStore values and clears the marker. Startup, refresh, and
-installation preparation retry unfinished deletion. Removing a JSON subscription
+Room and DataStore do not share a transaction. Uninstall with data erasure first
+atomically removes the installation and, only for the last owner of its
+publisher/plugin storage key, records pending KV deletion in Room. It then erases
+that DataStore namespace and clears the marker. Another publisher's same-ID copy
+does not retain or lose those values. Startup, refresh, and installation preparation
+retry unfinished deletion under the repository operation mutex; pending deletion
+blocks recording only the affected storage key. Installation preparation retries
+only the selected publisher/plugin namespace; startup and refresh retry all pending
+namespaces. Removing a JSON subscription
 removes its catalog/installation records but retains plugin KV.
 
 KSP generates `EviloDatabaseConstructor` and DAO/database implementations for

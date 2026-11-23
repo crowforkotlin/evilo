@@ -2,6 +2,13 @@ package crow.evilo.storage
 
 import androidx.datastore.core.DataStore
 import crow.evilo.model.MediaKind
+import crow.evilo.appearance.AppearanceSettings
+import crow.evilo.appearance.AppearanceSettingsRepository
+import crow.evilo.feature.reader.ReaderSettings
+import crow.evilo.feature.reader.ReaderSettingsRepository
+import crow.evilo.search.SearchHistory
+import crow.evilo.search.SearchHistoryLimits
+import crow.evilo.search.SearchHistoryRepository
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -12,11 +19,42 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-class EviloPreferencesRepository(private val dataStore: DataStore<EviloPreferences>) {
+class EviloPreferencesRepository(private val dataStore: DataStore<EviloPreferences>) :
+    AppearanceSettingsRepository, ReaderSettingsRepository, SearchHistoryRepository {
+    override val appearanceSettings = dataStore.data.map {
+        AppearanceSettings(it.themeMode, it.themePreset, it.customThemeColors, it.pageTransition)
+    }.distinctUntilChanged()
+
+    override suspend fun updateAppearanceSettings(update: (AppearanceSettings) -> AppearanceSettings): AppearanceSettings {
+        val saved = dataStore.updateData { current ->
+            val next = update(AppearanceSettings(current.themeMode, current.themePreset, current.customThemeColors, current.pageTransition))
+            require(next.customColors.isValid()) { "Invalid custom theme colors." }
+            current.copy(themeMode = next.mode, themePreset = next.preset, customThemeColors = next.customColors,
+                pageTransition = next.pageTransition)
+        }
+        return AppearanceSettings(saved.themeMode, saved.themePreset, saved.customThemeColors, saved.pageTransition)
+    }
+
+    override val searchHistories = dataStore.data.map { it.searchHistories }.distinctUntilChanged()
+
+    override suspend fun updateSearchHistories(update: (List<SearchHistory>) -> List<SearchHistory>): List<SearchHistory> {
+        val saved = dataStore.updateData { current ->
+            current.copy(searchHistories = SearchHistoryLimits.normalized(update(current.searchHistories)))
+        }
+        return saved.searchHistories
+    }
+
+    override val readerSettings = dataStore.data.map { it.readerSettings }.distinctUntilChanged()
+
+    override suspend fun setReaderSettings(settings: ReaderSettings) {
+        dataStore.updateData { it.copy(readerSettings = settings.normalized()) }
+    }
+
     private val locks = StoreLock()
     private val pluginLocks = mutableMapOf<String, Mutex>()
     val settings = dataStore.data.map {
-        EviloSettings(it.selectedKind, it.showNsfw, it.mergeDuplicatePlugins, it.preferredInstallations)
+        EviloSettings(it.selectedKind, it.showNsfw, it.mergeDuplicatePlugins, it.preferredInstallations,
+            it.selectedFontId, it.downloadedFontDigests)
     }.distinctUntilChanged()
 
     suspend fun currentSettings(): EviloSettings = settings.first()
@@ -54,6 +92,19 @@ class EviloPreferencesRepository(private val dataStore: DataStore<EviloPreferenc
     suspend fun retainPreferredInstallations(pluginIds: Set<String>) {
         dataStore.updateData { current ->
             current.copy(preferredInstallations = current.preferredInstallations.filterKeys { it in pluginIds })
+        }
+    }
+
+    suspend fun selectFont(id: String) {
+        require(validFontPreferences(id, emptyMap())) { "Invalid font ID." }
+        dataStore.updateData { it.copy(selectedFontId = id) }
+    }
+
+    suspend fun recordDownloadedFont(id: String, digest: String) {
+        dataStore.updateData { current ->
+            val next = current.downloadedFontDigests + (id to digest)
+            require(validFontPreferences(current.selectedFontId, next)) { "Invalid font digest." }
+            current.copy(downloadedFontDigests = next)
         }
     }
 

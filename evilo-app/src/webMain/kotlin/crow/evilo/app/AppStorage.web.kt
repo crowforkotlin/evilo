@@ -27,7 +27,8 @@ internal actual fun rememberAppStorageFactory(): AppStorageFactory = remember {
         val worker = createSqliteWorker()
         try {
             awaitSqliteWorker(worker)
-            createAppStorage(WebOpfsStorage(EviloPreferencesSerializer, "evilo.preferences.pb"), createBrowserDatabase(worker), scope) {
+            createAppStorage(WebOpfsStorage(EviloPreferencesSerializer, "evilo.preferences.pb"), createBrowserDatabase(worker), scope,
+                fonts = WebFontFiles()) {
                 closeSqliteWorker(worker)
             }
         } catch (failure: Throwable) {

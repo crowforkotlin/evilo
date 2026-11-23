@@ -2,12 +2,14 @@ package crow.evilo.feature.browse
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -39,7 +41,6 @@ import crow.evilo.ui.EviloContentTransition
 import crow.evilo.ui.EviloEmptyState
 import crow.evilo.ui.EviloIcons
 import crow.evilo.ui.EviloLayout
-import crow.evilo.ui.EviloLoadingState
 import crow.evilo.ui.EviloMotion
 import crow.evilo.ui.EviloRetryState
 import crow.evilo.ui.EviloSearchField
@@ -63,10 +64,12 @@ private fun SourceCatalogContent(state: PluginHomeState, id: String, images: Evi
     val running = check?.running == true
     val pullState = rememberPullToRefreshState()
     var pullRefreshing by remember(id) { mutableStateOf(false) }
-    LaunchedEffect(state.catalog.refreshing, running) {
-        if (!state.catalog.refreshing && !running) pullRefreshing = false
+    var pullRequest by remember(id) { mutableStateOf(0) }
+    val checking = rememberMinimumSourceCheck(running, id, requested = pullRequest + (check?.requestId ?: 0))
+    LaunchedEffect(checking) {
+        if (!checking) pullRefreshing = false
     }
-    val showPullProgress = pullRefreshing && (running || state.catalog.refreshing) && error == null
+    val showPullProgress = pullRefreshing && checking && error == null
     // Computed per input change, not per recomposition: the transition animates this screen.
     val projection = remember(state.entries, state.catalog, state.sourceFilters[id], state.sourceQueries[id], id) {
         projectSourceCatalog(state, id)
@@ -76,6 +79,7 @@ private fun SourceCatalogContent(state: PluginHomeState, id: String, images: Evi
     PullToRefreshBox(isRefreshing = showPullProgress, onRefresh = {
         if (source.enabled && !state.catalog.refreshing) {
             pullRefreshing = true
+            pullRequest++
             dispatch(PluginHomeIntent.RefreshSource(id))
         }
     }, state = pullState, modifier = Modifier.fillMaxSize(),
@@ -93,7 +97,8 @@ private fun SourceCatalogContent(state: PluginHomeState, id: String, images: Evi
                 item(key = "filters", span = { GridItemSpan(maxLineSpan) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(EviloSpacing.Medium)) {
                         EviloSearchField(state.sourceQueries[id].orEmpty(), { dispatch(PluginHomeIntent.SearchSource(id, it)) },
-                            stringResource(Res.string.browse_search_source), Modifier.fillMaxWidth())
+                            stringResource(Res.string.browse_search_source), Modifier.fillMaxWidth(),
+                            historyScope = crow.evilo.search.SearchHistoryScope.SourceCatalog(id))
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
                             CatalogFilter.entries.forEach { filter ->
                                 FilterChip(selected = (state.sourceFilters[id] ?: CatalogFilter.ALL) == filter,
@@ -101,7 +106,8 @@ private fun SourceCatalogContent(state: PluginHomeState, id: String, images: Evi
                                     label = { Text(stringResource(if (filter == CatalogFilter.ALL) Res.string.home_filter_all else Res.string.home_filter_installed)) })
                             }
                         }
-                        SourceCheckStatus(state, id)
+                        SourceCheckIndicator(checking && !showPullProgress && (projection.entries.isNotEmpty() || error != null))
+                        SourceCheckStatus(state, id, showProgress = false)
                         if (error != null && projection.entries.isNotEmpty() && source.enabled) TextButton(
                             onClick = { dispatch(PluginHomeIntent.RefreshSource(id)) }, enabled = !state.catalog.refreshing) {
                             Text(stringResource(Res.string.source_retry))
@@ -123,9 +129,13 @@ private fun SourceCatalogContent(state: PluginHomeState, id: String, images: Evi
                         }
                     }
                 }
-                when (presentation) {
+                val visiblePresentation = if (checking && projection.entries.isEmpty() && error == null)
+                    SourceCatalogPresentation.LOADING else presentation
+                when (visiblePresentation) {
                     SourceCatalogPresentation.LOADING -> if (!showPullProgress) item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
-                        EviloLoadingState(stringResource(Res.string.source_checking))
+                        Box(Modifier.fillMaxWidth().padding(EviloSpacing.ExtraLarge), contentAlignment = Alignment.Center) {
+                            SourceCheckIndicator(true)
+                        }
                     }
                     SourceCatalogPresentation.FAILURE -> item(key = "failure", span = { GridItemSpan(maxLineSpan) }) {
                         if (source.enabled) EviloRetryState(

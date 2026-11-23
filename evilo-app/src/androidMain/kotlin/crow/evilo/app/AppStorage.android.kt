@@ -26,7 +26,8 @@ internal actual fun rememberAppStorageFactory(): AppStorageFactory {
                 .setDriver(BundledSQLiteDriver()).setQueryCoroutineContext(Dispatchers.Default).build()
             createAppStorage(OkioStorage(FileSystem.SYSTEM, EviloPreferencesSerializer,
                 producePath = { context.filesDir.resolve("evilo.preferences.pb").absolutePath.toPath() }), database, scope,
-                access = androidStorageAccess)
+                access = androidStorageAccess,
+                fonts = FileSystemFontFiles(context.filesDir.resolve("fonts").absolutePath.toPath()))
         }
     }
 }

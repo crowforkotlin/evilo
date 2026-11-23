@@ -86,6 +86,12 @@ class PluginHomeStoreTest {
             assertSame(initial.entries, navigated.entries)
             assertSame(initial.browse, navigated.browse)
             assertSame(initial.kindCounts, navigated.kindCounts)
+            assertSame(initial.browseByKind, navigated.browseByKind)
+            assertSame(initial.browse, initial.browseByKind[initial.catalog.selectedKind])
+            fixture.repository.dismissError()
+            fixture.awaitIdle()
+            assertSame(initial.entries, fixture.store.state.value.entries)
+            assertSame(initial.browseByKind, fixture.store.state.value.browseByKind)
 
             fixture.connections.invalidate("Connection failed.")
             fixture.awaitIdle()
@@ -93,11 +99,25 @@ class PluginHomeStoreTest {
             assertSame(initial.entries, failed.entries)
             assertSame(initial.browse, failed.browse)
             assertSame(initial.kindCounts, failed.kindCounts)
+            assertSame(initial.browseByKind, failed.browseByKind)
             assertEquals("Connection failed.", failed.connection.error)
 
             fixture.store.dispatch(PluginHomeIntent.Search("no matching plugin"))
             assertEquals(0, fixture.store.state.value.browse.count)
             assertSame(initial.kindCounts, fixture.store.state.value.kindCounts)
+        } finally { fixture.close() }
+    }
+
+    @Test
+    fun fontsConfigurationReturnsToAppearance() = runTest {
+        val fixture = HomeFixture(this)
+        try {
+            fixture.initialize(seedBundledCatalog = false)
+            fixture.store.dispatch(PluginHomeIntent.ShowSettings(SettingsSection.APPEARANCE))
+            fixture.store.dispatch(PluginHomeIntent.ShowSettings(SettingsSection.FONTS))
+            assertEquals(HomePage.Settings(SettingsSection.FONTS), fixture.store.state.value.page)
+            fixture.store.dispatch(PluginHomeIntent.Back)
+            assertEquals(HomePage.Settings(SettingsSection.APPEARANCE), fixture.store.state.value.page)
         } finally { fixture.close() }
     }
 
@@ -125,6 +145,41 @@ class PluginHomeStoreTest {
             fixture.awaitIdle()
             assertEquals(1, fixture.sessions.size)
             assertEquals("d".repeat(64), fixture.repository.state.value.installed.single().approvedManifestSha256)
+        } finally { fixture.close() }
+    }
+
+    @Test
+    fun sameIdFromAnotherPublisherRequiresItsOwnApprovalAndDoesNotClaimSharedData() = runTest {
+        val fixture = HomeFixture(this)
+        try {
+            fixture.initialize()
+            fixture.installAll()
+            val original = fixture.repository.state.value.installed.single()
+            val release = original.release.copy(signing = crow.evilo.plugin.catalog.PluginSigningIdentity("publisher-test", "02".repeat(32)),
+                manifestSha256 = "d".repeat(64))
+            fixture.catalogs.custom = pluginCatalog(listOf(catalogPlugin(listOf(release))))
+            fixture.repository.addSource(CUSTOM_URL, false)
+            fixture.awaitIdle()
+            val target = fixture.repository.state.value.listings.last()
+            assertFalse(fixture.store.state.value.entries.getValue(target.key).releases.single().sharedPluginData)
+            fixture.store.dispatch(PluginHomeIntent.ShowSources)
+            fixture.store.dispatch(PluginHomeIntent.ShowSourceCatalog(target.snapshot.subscription.id))
+            fixture.store.dispatch(PluginHomeIntent.ManagePlugin(target.key))
+            fixture.store.dispatch(PluginHomeIntent.ReviewRelease(target.key, release.versionCode))
+            val review = assertIs<HomeOverlay.ReleaseReview>(fixture.store.state.value.overlay)
+            fixture.store.dispatch(PluginHomeIntent.ApproveInstall(review))
+            fixture.awaitIdle()
+            assertTrue(fixture.sessions.isEmpty())
+            assertEquals(listOf(original), fixture.repository.state.value.installed)
+            fixture.store.dispatch(PluginHomeIntent.ApproveInstall(review, publisherApproved = true))
+            fixture.awaitIdle()
+            assertEquals(2, fixture.repository.state.value.installed.size)
+            assertTrue(fixture.store.state.value.entries.getValue(target.key).releases.single().sharedPluginData)
+            fixture.repository.addSource("https://catalog.example.com/mirror.json", false)
+            fixture.awaitIdle()
+            val mirror = fixture.repository.state.value.listings.last()
+            assertTrue(fixture.store.state.value.entries.getValue(mirror.key).releases.single().sharedPluginData)
+            assertEquals(original, fixture.repository.state.value.installed.first())
         } finally { fixture.close() }
     }
 
@@ -464,6 +519,43 @@ class PluginHomeStoreTest {
             assertEquals(listOf(BUNDLED_SOURCE_ID), fixture.repository.state.value.subscriptions.map { it.id })
             assertTrue(fixture.repository.state.value.installed.isEmpty())
         } finally { gate.complete(Unit); fixture.close() }
+    }
+
+    @Test
+    fun kindAnimationStartsBeforePersistenceAndRevertsOnAWriteFailure() = runTest {
+        val data = MemoryDataStore(EviloPreferences())
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var gateWrites = false
+        val preferences = EviloPreferencesRepository(object : DataStore<EviloPreferences> by data {
+            override suspend fun updateData(transform: suspend (EviloPreferences) -> EviloPreferences): EviloPreferences {
+                if (gateWrites) {
+                    started.complete(Unit)
+                    release.await()
+                    error("Preferences cannot be written.")
+                }
+                return data.updateData(transform)
+            }
+        })
+        val fixture = HomeFixture(this, preferences = preferences)
+        try {
+            fixture.initialize()
+            val previous = fixture.store.state.value.catalog.selectedKind
+            val target = crow.evilo.model.MediaKind.entries.first { it != previous }
+            val cached = fixture.store.state.value.browseByKind.getValue(target)
+            gateWrites = true
+            fixture.store.dispatch(PluginHomeIntent.SelectKind(target))
+            assertEquals(target, fixture.store.state.value.displayedKind)
+            assertEquals(previous, fixture.store.state.value.catalog.selectedKind)
+            assertSame(cached, fixture.store.state.value.browse)
+            started.await()
+            release.complete(Unit)
+            fixture.awaitIdle()
+            assertNull(fixture.store.state.value.pendingKind)
+            assertEquals(previous, fixture.store.state.value.displayedKind)
+            assertEquals(previous, preferences.currentSettings().selectedKind)
+            assertEquals("Preferences cannot be written.", fixture.store.state.value.actionError)
+        } finally { release.complete(Unit); fixture.close() }
     }
 
     @Test

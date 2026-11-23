@@ -56,6 +56,21 @@ data class PluginRepositoryState(
         snapshot.catalog.plugins.map { CatalogListing(snapshot, it) }
     } }
     val listingByKey: Map<String, CatalogListing> by lazy { listings.associateBy { it.key } }
+    // Source names are untrusted display metadata; addresses/IDs distinguish subscriptions, never grant trust.
+    val sourceDisplayNames: Map<String, String> by lazy {
+        val addresses = installed.associate { it.sourceId to it.sourceUrl } + subscriptions.associate { it.id to it.url }
+        val declaredNames = snapshots.associate { it.subscription.id to it.catalog.name }
+        val names = addresses.mapValues { (id, url) ->
+            declaredNames[id] ?: url.substringAfter("://").substringBefore('/').substringBefore('?')
+        }
+        val counts = names.values.groupingBy { it }.eachCount()
+        val labels = names.mapValues { (id, name) ->
+            if (counts.getValue(name) > 1) "$name (${addresses.getValue(id).substringBefore('?').substringBefore('#')})"
+            else name
+        }
+        val labelCounts = labels.values.groupingBy { it }.eachCount()
+        labels.mapValues { (id, label) -> if (labelCounts.getValue(label) > 1) "$label [$id]" else label }
+    }
     private val nsfwPluginIds by lazy { installed.filter { it.plugin.nsfw || catalogPluginByKey[it.key]?.nsfw == true }
         .map { it.plugin.id }.toSet() }
 
@@ -81,6 +96,11 @@ class PluginCatalogRepository(
     fun officialRelease(release: PluginRelease): Boolean = isOfficialRelease(release, officialKeys)
 
     private fun dataKey(pluginId: String, release: PluginRelease): String = publisherStorageKey(pluginId, release, officialKeys)
+
+    fun sharesPluginData(pluginId: String, release: PluginRelease): Boolean {
+        val key = dataKey(pluginId, release)
+        return state.value.installed.any { it.plugin.id == pluginId && dataKey(it.plugin.id, it.release) == key }
+    }
 
     /** Restores stored subscriptions and installations; never supplies a default source or catalog. */
     suspend fun initialize() = operations.withLock {
@@ -178,12 +198,13 @@ class PluginCatalogRepository(
 
     /** Fetches each source in bounded batches, publishing successes and recording failures. */
     private suspend fun fetchInBatches(sources: List<CatalogSubscription>) {
-        cleanupPluginData(records.read().pendingDataDeletes)
+        operations.withLock { cleanupPluginData(records.read().pendingDataDeletes) }
         sources.chunked(REFRESH_CONCURRENCY).forEach { batch ->
             operations.withLock {
                 mutableState.update { current ->
                     current.copy(sourceChecks = current.sourceChecks + batch.associate { subscription ->
-                        subscription.id to (current.sourceChecks[subscription.id] ?: SourceCheckState()).copy(running = true, error = null)
+                        val previous = current.sourceChecks[subscription.id] ?: SourceCheckState()
+                        subscription.id to previous.copy(running = true, error = null, requestId = previous.requestId + 1)
                     })
                 }
             }
@@ -221,7 +242,7 @@ class PluginCatalogRepository(
                     updateFloors = floors)) {
                     updateFloors = floors
                     mutableState.update { it.copy(snapshots = next, sourceChecks = it.sourceChecks +
-                        (subscription.id to SourceCheckState(lastSuccessAt = Clock.System.now().toString()))) }
+                        (subscription.id to previousCheck.copy(running = false, lastSuccessAt = Clock.System.now().toString(), error = null, usingCache = false))) }
                 }
             },
             onFailure = { failure ->
@@ -240,9 +261,7 @@ class PluginCatalogRepository(
      */
     suspend fun addSource(url: String, allowHttp: Boolean) {
         val checked = PluginUrlPolicy.check(url.trim(), allowHttp).toString()
-        operations.withLock {
-            require(mutableState.value.subscriptions.none { it.url == checked }) { "This plugin source is already subscribed." }
-        }
+        operations.withLock { requireNewSource(checked) }
         // Network work stays outside the mutex, as in refresh.
         val text = download(checked, allowHttp)
         val catalog = when (val content = withContext(Dispatchers.Default) { classifySafely(text, allowHttp) }) {
@@ -253,8 +272,24 @@ class PluginCatalogRepository(
     }
 
     private suspend fun addCatalogSource(url: String, allowHttp: Boolean, catalog: PluginCatalog) {
+        // Another add may have committed while this request was fetching outside operations.
+        requireNewSource(url)
         val source = CatalogSubscription(newSourceId(url), url, allowHttp)
         publishSources(listOf(source), mapOf(source.id to catalog))
+    }
+
+    private fun requireNewSource(url: String) {
+        val identity = sourceUrlIdentity(url)
+        require(state.value.subscriptions.none { sourceUrlIdentity(it.url) == identity }) {
+            "This plugin source is already subscribed."
+        }
+    }
+
+    private fun sourceUrlIdentity(value: String): String {
+        val url = PluginUrlPolicy.check(value, allowHttp = true)
+        // Host spelling/default ports/root slash are equivalent; paths and queries remain server-owned.
+        return PluginUrlPolicy.origin(url) + url.encodedPath.ifEmpty { "/" } +
+            if ('?' in value) "?${url.encodedQuery}" else ""
     }
 
     /** Adds the sources, their catalogs, and their version floors in one write. */
@@ -386,10 +421,10 @@ class PluginCatalogRepository(
                 PluginBlockCode.SOURCE_DISABLED else PluginBlockCode.SOURCE_MISSING, "The plugin source is removed or disabled.")
         if (release !in current.plugin.availableVersions) return PluginBlock(PluginBlockCode.METADATA_CHANGED,
             "This plugin release is no longer usable or its metadata changed.")
-        if (state.value.installed.any { it.plugin.id == current.plugin.id &&
+        // Publisher continuity is an update rule for one source, not ownership of a global plugin ID.
+        if (state.value.installed.any { it.key == current.key &&
                 dataKey(it.plugin.id, it.release) != dataKey(current.plugin.id, release) })
-            return PluginBlock(PluginBlockCode.METADATA_CHANGED,
-                "A different publisher already owns this installed plugin ID. Uninstall its copies before changing the signing identity.")
+            return publisherChangedBlock()
         val pinned = state.value.installed.firstOrNull { it.key == current.key && it.release.versionCode == release.versionCode }
         if (pinned?.approvedManifestSha256 != null && release.manifestSha256 != null &&
             pinned.approvedManifestSha256 != release.manifestSha256)
@@ -425,9 +460,14 @@ class PluginCatalogRepository(
             }, "Refresh or enable this plugin source before opening its installation.")
         val current = listing.plugin.availableVersions.firstOrNull { it.versionCode == installation.release.versionCode }
             ?: return PluginBlock(PluginBlockCode.RELEASE_WITHDRAWN, "The installed release was removed from its plugin source.")
+        if (dataKey(installation.plugin.id, installation.release) != dataKey(listing.plugin.id, current))
+            return publisherChangedBlock()
         if (current != installation.release) return PluginBlock(PluginBlockCode.METADATA_CHANGED, "Release metadata changed; review and reinstall this plugin.")
         return releaseBlock(listing, current)
     }
+
+    private fun publisherChangedBlock() = PluginBlock(PluginBlockCode.PUBLISHER_CHANGED,
+        "This source changed the plugin publisher. Uninstall this source's installation before approving the new publisher.")
 
     suspend fun recordInstallation(listing: CatalogListing, release: PluginRelease, verified: PluginDescriptor,
         verifiedManifestSha256: String? = null) = operations.withLock {
@@ -469,21 +509,27 @@ class PluginCatalogRepository(
         }
         pinDefaultSources(setOf(key))
         val installed = mutableState.value.installed.filterNot { it.key == key }
-        val deletedIds = if (eraseData && installed.none { it.plugin.id == previous.plugin.id }) setOf(dataKey(previous.plugin.id, previous.release)) else emptySet()
+        val storageKey = dataKey(previous.plugin.id, previous.release)
+        val deletedKeys = if (eraseData && installed.none { dataKey(it.plugin.id, it.release) == storageKey })
+            setOf(storageKey) else emptySet()
         // A Room deletion record makes DataStore cleanup retryable without pretending the two stores share a transaction.
-        persistAndPublish(CatalogWrite(installed = installed, pendingDataDeletes = deletedIds)) {
+        persistAndPublish(CatalogWrite(installed = installed, pendingDataDeletes = deletedKeys)) {
             mutableState.update { it.copy(installed = installed) }
         }
         prunePreferredSources()
-        cleanupPluginData(deletedIds)
+        cleanupPluginData(deletedKeys)
     }
 
-    suspend fun prepareInstallation() = operations.withLock { cleanupPluginData(records.read().pendingDataDeletes) }
+    suspend fun prepareInstallation(pluginId: String, release: PluginRelease) = operations.withLock {
+        // A failed deletion for another publisher must not prevent this independently approved install.
+        cleanupPluginData(records.read().pendingDataDeletes.intersect(setOf(dataKey(pluginId, release))))
+    }
 
-    private suspend fun cleanupPluginData(pluginIds: Set<String>) {
-        if (pluginIds.isEmpty()) return
-        pluginIds.forEach { preferences.erasePluginData(it) }
-        records.write(CatalogWrite(completedDataDeletes = pluginIds))
+    // Call only under operations: a stale cleanup must not erase a newly installed namespace.
+    private suspend fun cleanupPluginData(storageKeys: Set<String>) {
+        if (storageKeys.isEmpty()) return
+        storageKeys.forEach { preferences.erasePluginData(it) }
+        records.write(CatalogWrite(completedDataDeletes = storageKeys))
     }
 
     private suspend fun persistAndPublish(change: CatalogWrite, publish: () -> Unit) {

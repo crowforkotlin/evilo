@@ -2,13 +2,19 @@ package crow.evilo.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import crow.evilo.appearance.AppearanceSettings
+import crow.evilo.appearance.ThemePreset
+import crow.evilo.appearance.PageTransitionStyle
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -16,9 +22,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import crow.evilo.app.resources.ChillRoundMSemiBold
-import crow.evilo.app.resources.Res
-import org.jetbrains.compose.resources.Font
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF006A6B),
@@ -98,14 +101,22 @@ private val DarkColors = darkColorScheme(
     scrim = Color.Black,
 )
 
+val LocalEviloDarkTheme = staticCompositionLocalOf { false }
+internal val LocalEviloPageTransitionStyle = staticCompositionLocalOf { PageTransitionStyle.SLIDE_FADE }
+
+internal fun eviloBaseColorScheme(dark: Boolean): ColorScheme = if (dark) DarkColors else LightColors
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun EviloTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val font = Font(Res.font.ChillRoundMSemiBold, weight = FontWeight.SemiBold)
-    val family = remember(font) { FontFamily(font) }
-    val typography = remember(family) { eviloTypography(family) }
+fun EviloTheme(darkTheme: Boolean = isSystemInDarkTheme(), fontFamily: FontFamily = FontFamily.Default,
+    fontWeight: FontWeight = FontWeight.Normal, appearance: AppearanceSettings = AppearanceSettings(),
+    content: @Composable () -> Unit) {
+    val dark = appearance.usesDarkTheme(darkTheme)
+    val dynamic = if (appearance.preset == ThemePreset.DYNAMIC) platformDynamicColorScheme(dark) else null
+    val colors = remember(dark, appearance, dynamic) { dynamic ?: eviloColorScheme(dark, appearance) }
+    val typography = remember(fontFamily, fontWeight) { eviloTypography(fontFamily, fontWeight) }
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        colorScheme = colors,
         motionScheme = EviloMotion.Scheme,
         typography = typography,
         shapes = Shapes(
@@ -115,16 +126,17 @@ fun EviloTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable 
             large = RoundedCornerShape(EviloRadius.Large),
             extraLarge = RoundedCornerShape(EviloRadius.ExtraLarge),
         ),
-        content = content,
+        content = { CompositionLocalProvider(LocalEviloDarkTheme provides dark,
+            LocalEviloPageTransitionStyle provides appearance.pageTransition, content = content) },
     )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-private fun eviloTypography(family: FontFamily): Typography {
-    // The supplied font has one face; hierarchy comes from size, not synthetic weights.
+private fun eviloTypography(family: FontFamily, weight: FontWeight): Typography {
+    // Downloaded fonts have one face; retain hierarchy without synthesizing extra weights.
     fun style(size: Int, height: Int) = TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = weight,
         fontSynthesis = FontSynthesis.None,
         fontSize = size.sp,
         lineHeight = height.sp,

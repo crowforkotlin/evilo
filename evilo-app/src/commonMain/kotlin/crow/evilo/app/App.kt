@@ -25,6 +25,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import crow.evilo.font.FontCatalog
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +50,11 @@ import crow.evilo.ui.EviloLayout
 import crow.evilo.ui.EviloMotion
 import crow.evilo.ui.EviloSpacing
 import crow.evilo.ui.EviloTheme
+import crow.evilo.ui.EviloThemeRevealHost
+import crow.evilo.ui.EviloFullscreenOverlayHost
+import crow.evilo.ui.LocalEviloSearchHistory
+import crow.evilo.ui.LocalEviloDarkTheme
+import crow.evilo.ui.platformThemeApplied
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -97,7 +106,17 @@ fun App(debugDiagnostics: Boolean = platformDebugDiagnostics(), contentReady: Bo
         }
     }
 
-    EviloTheme {
+    val currentEnvironment = environment
+    val fontState = currentEnvironment?.fonts?.state?.collectAsState()?.value
+    val fontId = fontState?.selectedId ?: FontCatalog.SYSTEM_ID
+    val family = currentEnvironment?.fontLoader?.family(fontId) ?: FontFamily.Default
+    val appearanceState = currentEnvironment?.appearance?.state?.collectAsState()?.value
+    val appearance = appearanceState?.settings ?: crow.evilo.appearance.AppearanceSettings()
+    EviloThemeRevealHost(appearance, appearanceState?.revision ?: 0L, appearanceState?.saving == true) {
+    EviloTheme(fontFamily = family, fontWeight = FontWeight(FontCatalog.find(fontId)?.weight ?: 400), appearance = appearance) {
+    CompositionLocalProvider(LocalEviloSearchHistory provides currentEnvironment?.searchHistory) {
+    EviloFullscreenOverlayHost {
+        platformThemeApplied(LocalEviloDarkTheme.current)
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surfaceContainerLow,
                 MaterialTheme.colorScheme.background)))) {
@@ -122,6 +141,9 @@ fun App(debugDiagnostics: Boolean = platformDebugDiagnostics(), contentReady: Bo
                 }
             }
         }
+    }
+    }
+    }
     }
 }
 

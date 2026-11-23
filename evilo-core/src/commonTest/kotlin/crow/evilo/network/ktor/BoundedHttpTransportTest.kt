@@ -116,6 +116,55 @@ class BoundedHttpTransportTest {
     }
 
     @Test
+    fun hostAssetRedirectsRequireApprovalAndDoNotForwardCredentials() = runTest {
+        var count = 0
+        val client = HttpClient(MockEngine { request ->
+            count++
+            assertFalse(request.headers.contains("Authorization"))
+            assertFalse(request.headers.contains("Cookie"))
+            if (count == 1) respond("not font data", HttpStatusCode.Found,
+                headersOf("Location", "https://cdn.example.com/font.ttf"))
+            else respond("font")
+        }) { followRedirects = false }
+        val transport = BoundedHttpTransport(client, requestTimeoutMillis = 0)
+        val progress = mutableListOf<Long>()
+        try {
+            val bytes = transport.download("https://example.com/font", 4,
+                { it in setOf("https://example.com/font", "https://cdn.example.com/font.ttf") }, progress::add)
+            assertEquals("font", bytes.decodeToString())
+            assertEquals(2, count)
+            assertEquals(4L, progress.last())
+        } finally { transport.close() }
+    }
+
+    @Test
+    fun hostAssetsRejectUnapprovedRedirectsOversizeAndStatusFailures() = runTest {
+        var mode = 0
+        var requests = 0
+        val client = HttpClient(MockEngine {
+            requests++
+            when (mode) {
+                0 -> respond("", HttpStatusCode.Found, headersOf("Location", "https://unapproved.example/font"))
+                1 -> respond("12345")
+                else -> respond("error", HttpStatusCode.Forbidden)
+            }
+        }) { followRedirects = false }
+        val transport = BoundedHttpTransport(client, requestTimeoutMillis = 0)
+        try {
+            assertFailsWith<IllegalArgumentException> {
+                transport.download("https://example.com/font", 4, { it == "https://example.com/font" }) {}
+            }
+            assertEquals(1, requests)
+            mode = 1
+            assertFailsWith<HttpResponseLimitException> { transport.download("https://example.com/font", 4, { true }) {} }
+            mode = 2
+            assertEquals(403, assertFailsWith<HttpDownloadStatusException> {
+                transport.download("https://example.com/font", 4, { true }) {}
+            }.statusCode)
+        } finally { transport.close() }
+    }
+
+    @Test
     fun sinkFailuresAreNotRenamedAsNetworkFailures() = runTest {
         val client = HttpClient(MockEngine { respond("data") }) { followRedirects = false }
         val transport = BoundedHttpTransport(client, requestTimeoutMillis = 0)

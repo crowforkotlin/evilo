@@ -25,8 +25,8 @@ fun mediaKindLabel(kind: MediaKind): String = stringResource(when (kind) {
 
 @Composable
 internal fun browseSearchLabels() = BrowseSearchLabels(
-    overseas = stringResource(Res.string.plugin_overseas),
-    domestic = stringResource(Res.string.plugin_domestic),
+    overseas = if (showOverseasBadge(true, androidx.compose.ui.text.intl.Locale.current.language)) stringResource(Res.string.plugin_overseas) else "",
+    domestic = "",
     nsfw = stringResource(Res.string.plugin_nsfw),
     updateAvailable = stringResource(Res.string.plugin_update_available),
     sourceChoice = stringResource(Res.string.plugin_choose_source),
@@ -70,6 +70,7 @@ internal fun pluginBlockLabel(block: PluginBlock?): String? = block?.let {
         PluginBlockCode.SOURCE_MISSING -> Res.string.plugin_block_source_missing
         PluginBlockCode.RELEASE_WITHDRAWN -> Res.string.plugin_block_withdrawn
         PluginBlockCode.METADATA_CHANGED -> Res.string.plugin_block_metadata
+        PluginBlockCode.PUBLISHER_CHANGED -> Res.string.plugin_block_publisher_changed
         PluginBlockCode.NSFW_HIDDEN -> Res.string.plugin_block_nsfw
         PluginBlockCode.KIND_UNSUPPORTED -> Res.string.plugin_block_kind
         PluginBlockCode.MANDATORY_UPDATE -> Res.string.plugin_block_update

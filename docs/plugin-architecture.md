@@ -96,8 +96,10 @@ recorded key and digest, not a replacement from a refreshed catalog. Different
 remote bytes are rejected even if signed by the same publisher; changed code needs
 a new version/code and review. Legacy installations lacking a pinned digest are
 blocked until explicit review/reinstall; an unchanged release keeps its original
-timestamp. A changed publisher key requires uninstalling all existing same-ID
-copies before installation, including disabled-source copies.
+timestamp. A changed publisher key within an installed source reports
+`PUBLISHER_CHANGED` and requires uninstalling that source's copy before approving
+the replacement. Independent sources may install same-ID releases from different
+publishers with separate exact-release approval; their installations remain intact.
 
 A valid signature identifies a key, not harmless code. Installing a plugin is
 the authorization decision for the network and storage it uses. Every
@@ -152,7 +154,9 @@ their source and cannot block copies of the same signed plugin ID in other
 subscriptions. Every source can be disabled or removed, including sources
 retained from earlier automatically seeded startup data. Removing a source removes its cache,
 installations, and scoped floors, but preserves plugin data. An uninstall erases
-plugin data only after its last installation across subscriptions is removed.
+plugin data only after the last installation using its publisher/plugin storage
+key is removed, not after the last global-ID copy. Another publisher's values
+remain isolated.
 
 HTTPS is preferred. A user may explicitly approve an HTTP catalog/package origin
 after a cleartext warning. This does not disable signature verification or
@@ -269,9 +273,13 @@ and mandatory version floors. KSP generates the database/DAO implementations on
 all configured targets. Catalog changes persist in a DAO transaction before the
 repository publishes them. Commit and state publication finish together even
 when cancellation arrives during a database write. Room and DataStore do not
-share a transaction: the last uninstall atomically records a pending data
-deletion in Room, then erases the DataStore namespace. Startup, refresh, and
-installation preparation retry unfinished cleanup. Removing a JSON source still
+share a transaction: uninstall of the last owner of a publisher/plugin storage
+key atomically records pending data deletion in Room, then erases that DataStore
+namespace. Startup, refresh, and installation preparation retry unfinished
+cleanup under the repository operation mutex; pending deletion blocks recording
+only the affected storage key. Installation preparation retries only the selected
+publisher/plugin namespace; startup and refresh retry all pending namespaces.
+Removing a JSON source still
 retains plugin KV.
 
 Android uses private files, desktop uses app-data directories, and iOS uses
@@ -294,14 +302,16 @@ lists Settings, Sources, Safety, and About; Settings owns content preferences an
 raw installation management. Compact root pages use a bottom bar; expanded pages
 use a rail. Secondary phone pages hide the bottom bar, and works/reading hides both.
 
-Duplicate merging affects display only among verified same-ID/same-publisher
-installations. `PluginCatalogRepository.releaseBlock()` blocks another publisher's
-same-ID release until every installed copy of that ID is removed, even if its
-source is disabled. Matching catalog IDs/names/icons do not grant identity.
-Actions retain `sourceId:pluginId`, saved defaults/oldest installations determine
-source choice, and unavailable choices require explicit selection without automatic
-fallback. Floors are not merged; NSFW uses the strictest known
-classification among installed copies. Details expose source declarations and
+Duplicate merging affects display only among verified same-ID installations,
+including separately approved different-publisher copies. Publisher continuity is
+source-specific: `PluginCatalogRepository.releaseBlock()` reports `PUBLISHER_CHANGED`
+for a publisher replacement in that source, never for an independent source's copy.
+Matching catalog IDs/names/icons do not grant publisher trust; equal source names
+are distinguished by their subscription URLs. Actions retain `sourceId:pluginId`,
+saved defaults/oldest installations determine source choice, and unavailable
+choices require explicit selection without automatic fallback. Floors and
+publisher/plugin KV are not merged; NSFW uses the strictest known classification
+among installed same-ID copies even across different publishers. Details expose source declarations and
 per-source uninstall, rather than deleting all same-ID copies through one button.
 
 `HomePage` owns returnable settings/source/detail/browser routes; one `HomeOverlay`

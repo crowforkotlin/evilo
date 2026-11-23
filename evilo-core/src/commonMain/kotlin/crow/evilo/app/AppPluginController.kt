@@ -52,7 +52,7 @@ class AppPluginController(
         require(repository.officialRelease(release) || publisherApproved) {
             "Explicit publisher approval is required for this third-party release."
         }
-        repository.prepareInstallation()
+        repository.prepareInstallation(current.plugin.id, release)
         val existing = repository.state.value.installed.firstOrNull { it.key == current.key }
         val pinned = existing?.approvedManifestSha256?.takeIf { existing.release.versionCode == release.versionCode }
         val key = acquire(current.plugin, release, current.snapshot.subscription.allowHttp, token, openAfterInstall,

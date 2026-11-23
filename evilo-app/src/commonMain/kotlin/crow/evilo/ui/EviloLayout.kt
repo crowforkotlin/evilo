@@ -21,6 +21,7 @@ object EviloRadius {
 
 object EviloElevation {
     val Flat = 0.dp
+    val AppBar = 3.dp
     val Floating = 6.dp
 }
 

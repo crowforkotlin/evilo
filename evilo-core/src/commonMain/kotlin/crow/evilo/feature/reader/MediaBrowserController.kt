@@ -7,6 +7,8 @@ import crow.evilo.model.MediaKind
 import crow.evilo.plugin.api.PluginOperation
 import crow.evilo.plugin.api.PluginOperationKind
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -15,7 +17,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
-class MediaBrowserController(private val session: MediaSourceSession, kind: MediaKind, parentScope: CoroutineScope) :
+class MediaBrowserController(private val session: MediaSourceSession, kind: MediaKind, parentScope: CoroutineScope,
+    private val preparationDispatcher: CoroutineDispatcher = Dispatchers.Default) :
     MviStore<MediaBrowserState, MediaBrowserIntent> {
     private val mutableState = MutableStateFlow(MediaBrowserState(kind))
     override val state = mutableState.asStateFlow()
@@ -36,7 +39,7 @@ class MediaBrowserController(private val session: MediaSourceSession, kind: Medi
 
     private fun search(query: String) = replace(begin = {
         it.copy(page = MediaBrowserPage.CATALOG, query = query, searchPage = 0, items = emptyList(), hasNextPage = false,
-            selectedItem = null, chapters = emptyList(), chapterIndex = null, content = null)
+            selectedItem = null, chapters = emptyList(), chapterIndex = null, content = null, readerTextBlocks = emptyList(), detailsLoaded = false)
     }) { fetchSearch(query, 1) }
 
     private fun loadMore() {
@@ -46,13 +49,18 @@ class MediaBrowserController(private val session: MediaSourceSession, kind: Medi
     }
 
     private fun openItem(item: MediaItem) = replace(begin = {
-        it.copy(page = MediaBrowserPage.DETAILS, selectedItem = item, chapters = emptyList(), chapterIndex = null, content = null)
+        it.copy(page = MediaBrowserPage.DETAILS, selectedItem = item, chapters = emptyList(), chapterIndex = null,
+            content = null, readerTextBlocks = emptyList(), detailsLoaded = false)
     }) {
         val kind = mutableState.value.kind
         val details = requireNotNull(session.source.execute(PluginOperation(PluginOperationKind.DETAILS, kind, item = item)).details)
         currentCoroutineContext().ensureActive()
-        mutableState.update { it.copy(selectedItem = details) }
-        val chapters = session.source.execute(PluginOperation(PluginOperationKind.CHAPTERS, kind, item = details)).chapters
+        mutableState.update { it.copy(selectedItem = details, detailsLoaded = true) }
+        fetchChapters(details, kind)
+    }
+
+    private suspend fun fetchChapters(item: MediaItem, kind: MediaKind) {
+        val chapters = session.source.execute(PluginOperation(PluginOperationKind.CHAPTERS, kind, item = item)).chapters
         currentCoroutineContext().ensureActive()
         mutableState.update { it.copy(chapters = chapters) }
     }
@@ -60,10 +68,11 @@ class MediaBrowserController(private val session: MediaSourceSession, kind: Medi
     private fun openChapter(index: Int) {
         val current = mutableState.value
         val chapter = current.chapters.getOrNull(index) ?: return
-        replace(begin = { it.copy(page = MediaBrowserPage.READER, chapterIndex = index, content = null) }) {
-            val content = session.source.execute(PluginOperation(PluginOperationKind.CONTENT, current.kind, chapter = chapter)).content
+        replace(begin = { it.copy(page = MediaBrowserPage.READER, chapterIndex = index, content = null, readerTextBlocks = emptyList()) }) {
+            val content = requireNotNull(session.source.execute(PluginOperation(PluginOperationKind.CONTENT, current.kind, chapter = chapter)).content)
+            val blocks = withContext(preparationDispatcher) { readerTextBlocks(content.text.orEmpty()) }
             currentCoroutineContext().ensureActive()
-            mutableState.update { it.copy(content = requireNotNull(content)) }
+            mutableState.update { it.copy(content = content, readerTextBlocks = blocks) }
         }
     }
 
@@ -71,7 +80,9 @@ class MediaBrowserController(private val session: MediaSourceSession, kind: Medi
         val current = mutableState.value
         when (current.page) {
             MediaBrowserPage.CATALOG -> if (current.searchPage == 0) search(current.query) else replace { fetchSearch(current.query, current.searchPage + 1) }
-            MediaBrowserPage.DETAILS -> current.selectedItem?.let(::openItem)
+            MediaBrowserPage.DETAILS -> current.selectedItem?.let { item ->
+                if (current.detailsLoaded) replace { fetchChapters(item, current.kind) } else openItem(item)
+            }
             MediaBrowserPage.READER -> current.chapterIndex?.let(::openChapter)
         }
     }
