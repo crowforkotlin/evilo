@@ -44,7 +44,6 @@ import crow.evilo.ui.EviloIcons
 import crow.evilo.ui.EviloLayout
 import crow.evilo.ui.EviloSpacing
 import crow.evilo.ui.EviloSettingsGroup
-import crow.evilo.ui.EviloAnimatedText
 import crow.evilo.ui.LocalEviloPageActive
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
@@ -147,13 +146,12 @@ internal fun FontSettingsSection() {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(EviloSpacing.ExtraSmall)) {
                                 Text(if (font.isSystem) stringResource(Res.string.font_system_default) else text.name,
                                     style = MaterialTheme.typography.titleMedium)
-                                if (!font.isSystem) EviloAnimatedText(stringResource(
+                                if (!font.isSystem) Text(stringResource(
                                     if (updating) Res.string.fonts_update_available
                                     else if (ready) Res.string.appearance_font_downloaded_size else Res.string.appearance_font_download_size,
                                     fontSizeLabel(if (updating || !ready) font.size else preview.size)),
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (updating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    identity = font.id)
+                                    color = if (updating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             FontActionButton(action, state, font.id, active, store::dispatch)
                         }
@@ -166,8 +164,10 @@ internal fun FontSettingsSection() {
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (action == FontRowAction.CANCEL) {
                             LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
-                            EviloAnimatedText(stringResource(Res.string.font_progress, (state.progress * 100).toInt()),
-                                style = MaterialTheme.typography.labelMedium, identity = font.id)
+                            // Frequent progress updates replace only glyphs, not the whole status line.
+                            Text(stringResource(Res.string.font_progress, (state.progress * 100).toInt().coerceIn(0, 100)),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                maxLines = 1)
                         }
                         state.errors[font.id]?.let { error ->
                             Text(state.downloadFailures[font.id]?.let { fontDownloadDiagnostic(it) } ?: error,

@@ -1,13 +1,15 @@
 package crow.evilo.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -29,17 +31,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -49,13 +54,11 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import kotlin.math.roundToInt
 import crow.evilo.app.resources.*
 import org.jetbrains.compose.resources.stringResource
-
-private data class HistoryPresentation(val terms: List<String>, val expanded: Boolean) {
-    val expandable: Boolean get() = terms.size > 3
-    val shown: List<String> get() = if (expanded) terms else terms.take(3)
-}
 
 /** Keep removed labels mounted at their previous positions until their exit completes. */
 internal fun historyWithExitingTerms(history: List<String>, previous: List<String>): List<String> {
@@ -107,49 +110,115 @@ fun EviloSearchHistoryChips(
     val active = enabled && LocalEviloPageActive.current
     val transfer = LocalEviloSearchTransfer.current
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val requested = HistoryPresentation(history.distinct(), expanded)
+    val requested = history.distinct()
     var displayed by remember { mutableStateOf(requested) }
+    var overflow by remember { mutableStateOf(false) }
     val opacity = remember { Animatable(1f) }
+    val expansion by animateFloatAsState(if (expanded) 1f else 0f,
+        EviloMotion.spatialSpec(), label = "history-height")
     LaunchedEffect(requested) {
         if (displayed != requested) {
             transfer?.cancel()
-            // One fade owns the whole history. Change its layout only while invisible;
-            // chip visibility, placement and parent height do not animate independently.
-            if (displayed.terms.isNotEmpty()) opacity.animateTo(0f, EviloMotion.componentSpec())
+            // History edits fade once; expanding the same terms changes only visible height.
+            if (displayed.isNotEmpty()) opacity.animateTo(0f, EviloMotion.componentSpec())
             else opacity.snapTo(0f)
             displayed = requested
+            if (requested.isEmpty()) expanded = false
         }
-        // A replacement can interrupt a fade-in; always restore its current content.
         if (opacity.value != 1f) {
-            if (displayed.terms.isNotEmpty()) opacity.animateTo(1f, EviloMotion.componentSpec())
+            if (displayed.isNotEmpty()) opacity.animateTo(1f, EviloMotion.componentSpec())
             else opacity.snapTo(1f)
         }
     }
-    if (displayed.terms.isEmpty()) return
+    if (displayed.isEmpty()) return
     val inputEnabled = active && displayed == requested && opacity.value == 1f
     val latestInputEnabled by rememberUpdatedState(inputEnabled)
+    val expandLabel = stringResource(if (expanded) Res.string.search_history_collapse else Res.string.search_history_expand)
     Column(modifier.graphicsLayer { alpha = opacity.value }
         .then(if (inputEnabled) Modifier else Modifier.clearAndSetSemantics { })) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small),
             verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { if (latestInputEnabled) expanded = !expanded },
-                enabled = inputEnabled && displayed.expandable) {
-                Text(stringResource(Res.string.search_history_title), style = MaterialTheme.typography.labelLarge)
-                if (displayed.expandable) Icon(EviloIcons.Down,
-                    stringResource(if (displayed.expanded) Res.string.search_history_collapse else Res.string.search_history_expand),
-                    Modifier.graphicsLayer { rotationZ = if (displayed.expanded) 180f else 0f })
-            }
-            TextButton(onClick = { if (latestInputEnabled) { transfer?.cancel(); onClear() } },
-                enabled = inputEnabled) {
-                Text(stringResource(Res.string.search_history_clear))
+            Icon(EviloIcons.History, null, Modifier.size(EviloLayout.InlineIconSize),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(Res.string.search_history_title), Modifier.weight(1f),
+                style = MaterialTheme.typography.labelLarge)
+            EviloGlassSurface(shape = CircleShape) {
+                Box(Modifier.size(EviloLayout.MinimumTouchTarget).clip(CircleShape)
+                    .clickable(enabled = inputEnabled, role = Role.Button,
+                        onClickLabel = stringResource(Res.string.search_history_clear)) {
+                        if (latestInputEnabled) { transfer?.cancel(); onClear() }
+                    }, contentAlignment = Alignment.Center) {
+                    Icon(EviloIcons.Delete, stringResource(Res.string.search_history_clear), Modifier.size(EviloLayout.InlineIconSize))
+                }
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(EviloSpacing.ExtraSmall),
-            verticalArrangement = Arrangement.spacedBy(EviloSpacing.ExtraSmall)) {
-            displayed.shown.forEach { term ->
-                key(term) {
-                    HistoryLabel(term, onPick, onRemove, termModifier(term), enabled = inputEnabled)
-                }
+        HistoryTermsLayout(displayed, expansion, overflow, { overflow = it }) { term ->
+            HistoryLabel(term, onPick, onRemove, termModifier(term), enabled = inputEnabled)
+        }
+        if (overflow) TextButton(onClick = {
+            if (latestInputEnabled) { transfer?.cancel(); expanded = !expanded }
+        }, enabled = inputEnabled, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+            Text(expandLabel, style = MaterialTheme.typography.labelMedium)
+            Icon(EviloIcons.Down, null, Modifier.size(EviloLayout.InlineIconSize)
+                .graphicsLayer { rotationZ = 180f * expansion })
+        }
+    }
+}
+
+/** Measure all capsules once; reveal two rows by height without replacing their text. */
+@Composable
+private fun HistoryTermsLayout(
+    terms: List<String>,
+    expansion: Float,
+    overflow: Boolean,
+    onOverflow: (Boolean) -> Unit,
+    label: @Composable (String) -> Unit,
+) {
+    val fade = if (overflow) Modifier.graphicsLayer {
+        compositingStrategy = CompositingStrategy.Offscreen
+    }.drawWithCache {
+        val edge = (24.dp.toPx() / size.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val mask = Brush.verticalGradient(
+            0f to Color.Black,
+            (1f - edge) to Color.Black,
+            1f to Color.Black.copy(alpha = expansion),
+        )
+        onDrawWithContent {
+            drawContent()
+            drawRect(mask, blendMode = BlendMode.DstIn)
+        }
+    } else Modifier
+    Layout(content = { terms.forEach { term -> key(term) { label(term) } } },
+        modifier = Modifier.fillMaxWidth().clipToBounds().then(fade)) { measurables, constraints ->
+        val gap = EviloSpacing.ExtraSmall.roundToPx()
+        val childConstraints = constraints.copy(minWidth = 0, minHeight = 0, maxHeight = Constraints.Infinity)
+        val children = measurables.map { it.measure(childConstraints) }
+        val positions = mutableListOf<Pair<Int, Int>>()
+        var x = 0
+        var y = 0
+        var rowHeight = 0
+        var row = 0
+        var collapsed = 0
+        children.forEach { child ->
+            if (x > 0 && x + child.width > constraints.maxWidth) {
+                y += rowHeight + gap
+                x = 0
+                rowHeight = 0
+                row++
+            }
+            positions += x to y
+            rowHeight = maxOf(rowHeight, child.height)
+            if (row < 2) collapsed = y + rowHeight
+            x += child.width + gap
+        }
+        val fullHeight = y + rowHeight
+        onOverflow(fullHeight > collapsed)
+        val visibleHeight = collapsed + ((fullHeight - collapsed) * expansion).roundToInt()
+        layout(constraints.maxWidth, constraints.constrainHeight(visibleHeight)) {
+            children.forEachIndexed { index, child ->
+                val (left, top) = positions[index]
+                // Unplaced rows are also absent from accessibility and pointer hit testing.
+                if (top < visibleHeight) child.placeRelative(left, top)
             }
         }
     }
@@ -186,14 +255,9 @@ private fun HistoryLabel(term: String, onPick: (String) -> Unit, onRemove: (Stri
         }
     }
     CompositionLocalProvider(LocalViewConfiguration provides compactConfiguration) {
-    // Painted and laid-out capsule widths match; FlowRow supplies the visible 4dp gap.
-    // Both actions retain 48dp height, but their widths follow the text and Close glyph.
-    Row(Modifier.width(IntrinsicSize.Max).drawBehind {
-            val padding = EviloSpacing.ExtraSmall.toPx()
-            val height = maxOf(layout?.size?.height?.toFloat() ?: 0f, glyphSize.toPx()) + padding * 2
-            drawRoundRect(container, topLeft = Offset(0f, (size.height - height) / 2f),
-                size = Size(size.width, height), cornerRadius = CornerRadius(height / 2f))
-        }, verticalAlignment = Alignment.CenterVertically) {
+    // The capsule clips both action ripples to the same visible rounded boundary.
+    Row(Modifier.width(IntrinsicSize.Max).clip(CircleShape).background(container),
+        verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)
             .heightIn(min = EviloLayout.MinimumTouchTarget)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = pickLabel) {
@@ -204,7 +268,8 @@ private fun HistoryLabel(term: String, onPick: (String) -> Unit, onRemove: (Stri
                 }
             }.semantics {
                 customActions = listOf(CustomAccessibilityAction(removeLabel) { remove(); latestEnabled })
-            }.padding(EviloSpacing.ExtraSmall), contentAlignment = Alignment.CenterEnd) {
+            }.padding(horizontal = EviloSpacing.ExtraSmall + 8.dp, vertical = EviloSpacing.ExtraSmall + 5.dp),
+            contentAlignment = Alignment.CenterEnd) {
             // Stable text has no replacement animation; the flying label is only a drawing copy.
             Text(term, modifier = termModifier.onGloballyPositioned { coordinates = it },
                 onTextLayout = { layout = it }, style = style,

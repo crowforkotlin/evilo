@@ -2,9 +2,7 @@ package crow.evilo.feature.settings
 
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListState
@@ -21,7 +19,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -30,6 +30,7 @@ import crow.evilo.ui.EviloMotion
 import crow.evilo.ui.EviloLayout
 import crow.evilo.ui.LocalEviloAnimatedVisibilityScope
 import crow.evilo.ui.LocalEviloPageActive
+import kotlinx.coroutines.delay
 
 internal val LocalSettingsSearchTarget = staticCompositionLocalOf<SettingsSearchTarget?> { null }
 internal val LocalSettingsSearchItem = staticCompositionLocalOf<SettingsSearchItem?> { null }
@@ -63,29 +64,38 @@ internal fun rememberSettingsListState(keys: List<String>): LazyListState {
     return state
 }
 
-/** Keep the destination marker during exit, but never scroll an inactive saved page. */
+/** Scroll first, then briefly paint above the unchanged card instead of replacing its colors. */
 @Composable
-internal fun SettingsSearchAnchor(itemId: String, content: @Composable () -> Unit) {
+internal fun SettingsSearchAnchor(itemId: String, tintContent: Boolean = true, content: @Composable () -> Unit) {
     val target = LocalSettingsSearchTarget.current
     val matched = target?.itemId == itemId
     val active = LocalEviloPageActive.current
     val requester = remember { BringIntoViewRequester() }
     var placed by remember { mutableStateOf(false) }
-    val highlight by animateColorAsState(
-        if (matched) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        EviloMotion.componentSpec(), label = "settings-search-highlight")
+    var revealed by remember(target, itemId) { mutableStateOf(false) }
+    val highlight = remember(target, itemId) { Animatable(0f) }
     LaunchedEffect(target, itemId, placed, active) {
-        if (active && placed && matched) {
+        if (active && placed && matched && !revealed) {
             withFrameNanos { }
             requester.bringIntoView()
-        }
+            revealed = true
+            highlight.animateTo(1f, EviloMotion.componentSpec())
+            delay(1_200L)
+            highlight.animateTo(0f, EviloMotion.componentSpec())
+        } else if (!active || !matched) highlight.snapTo(0f)
     }
-    val outline by animateColorAsState(if (matched) MaterialTheme.colorScheme.primary else Color.Transparent,
-        EviloMotion.componentSpec(), label = "settings-search-outline")
+    val shape = MaterialTheme.shapes.large
+    val color = MaterialTheme.colorScheme.primary
     val shared = if (matched) settingsSearchItemModifier(itemId) else Modifier
-    Column(Modifier.fillMaxWidth().then(shared).background(highlight, MaterialTheme.shapes.medium)
-        .border(EviloLayout.BorderWidth, outline, MaterialTheme.shapes.medium)
-        .semantics { selected = matched }.bringIntoViewRequester(requester)
+    Column(Modifier.fillMaxWidth().then(shared).drawWithContent {
+        drawContent()
+        val alpha = highlight.value
+        if (alpha > 0f) {
+            val outline = shape.createOutline(size, layoutDirection, this)
+            if (tintContent) drawOutline(outline, color.copy(alpha = alpha * 0.10f))
+            drawOutline(outline, color.copy(alpha = alpha), style = Stroke(EviloLayout.BorderWidth.toPx() * 2f))
+        }
+    }.semantics { selected = matched && highlight.value > 0f }.bringIntoViewRequester(requester)
         .onGloballyPositioned { placed = true }) { content() }
 }
 

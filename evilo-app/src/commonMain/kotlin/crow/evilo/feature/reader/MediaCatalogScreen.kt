@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,6 +38,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +52,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import crow.evilo.app.SessionImages
 import crow.evilo.app.resources.*
 import crow.evilo.model.MediaItem
@@ -146,8 +150,10 @@ internal fun MediaCatalog(state: MediaBrowserState, images: SessionImages, histo
     LaunchedEffect(active, state.busy, state.error) { if (active && !state.busy) refreshing = false }
     val loading = catalogLoadingPlacement(state.busy, state.items.isNotEmpty(), refreshing, state.error)
     val contentEntrance = mediaContentEntrance(state.items.isNotEmpty())
-    // searchPage is the last loaded source page, not a viewport page or a total.
-    val currentPage = state.searchPage
+    // Provider page numbers remain request state; the overlay reports the current projected work.
+    val currentPosition by remember(gridState, visibleItems.size) {
+        derivedStateOf { mediaCatalogItemPosition(gridState, visibleItems.size) }
+    }
     val threshold = with(LocalDensity.current) { EviloSpacing.Small.roundToPx() }
     // Observe actual position changes, not touch/drag start and stop. A stationary
     // list therefore cannot alternate the floating controls' visibility.
@@ -303,15 +309,20 @@ internal fun MediaCatalog(state: MediaBrowserState, images: SessionImages, histo
                             }
                         }
                     }
+                    MediaCatalogScrollbar(gridState, visibleItems.size, columns,
+                        contentIdentity = listOf(state.itemsIdentity, sortName, author, keyword, localValues, displaySettings),
+                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+                            .padding(top = EviloSpacing.Small, bottom = controlsHeight + EviloSpacing.Small * 2)
+                            .width(16.dp))
                 }
             }
         }
-        val showControls = state.items.isNotEmpty() && currentPage > 0 && controlsVisible
+        val showControls = visibleItems.isNotEmpty() && controlsVisible
         AnimatedVisibility(showControls, Modifier.align(Alignment.BottomCenter)
             .padding(horizontal = pagePadding, vertical = EviloSpacing.Small)
             .eviloTransitionInput(active && showControls),
             enter = fadeIn(EviloMotion.componentSpec()), exit = fadeOut(EviloMotion.exitSpec())) {
-            MediaCatalogFloatingControls(currentPage, providerFiltered, savedIndex >= 0, jump,
+            MediaCatalogFloatingControls(currentPosition, visibleItems.size, providerFiltered, savedIndex >= 0, jump,
                 onFilter = { if (active) filterOpen = true }, onSearch = onSearchOpen, showSearch = !searchOpen,
                 showProviderFilters = providerFields.isNotEmpty(),
                 modifier = Modifier.onSizeChanged { controlsHeight = with(density) { it.height.toDp() } })

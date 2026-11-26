@@ -28,7 +28,6 @@ import crow.evilo.feature.browse.PluginHomeIntent
 import crow.evilo.feature.browse.PluginHomeState
 import crow.evilo.plugin.api.HostDescriptor
 import crow.evilo.search.SearchHistoryScope
-import crow.evilo.ui.EviloAnimatedText
 import crow.evilo.ui.EviloIcons
 import crow.evilo.ui.EviloLayout
 import crow.evilo.ui.EviloSearchField
@@ -94,18 +93,17 @@ internal fun SettingsSearchScreen(state: PluginHomeState, host: HostDescriptor, 
                 closeContentDescription = stringResource(Res.string.settings_plan_search_close), focusRequester = focus)
             if (error != null) Text(error, Modifier.padding(horizontal = EviloLayout.PagePadding),
                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            Column(Modifier.fillMaxWidth().padding(horizontal = EviloLayout.PagePadding)) {
-                EviloSearchHistoryChips(history,
-                    onPick = { term ->
-                        if (active) { histories?.record(SearchHistoryScope.Settings, term); submit(term) }
-                    },
-                    onRemove = { term -> if (active) histories?.remove(SearchHistoryScope.Settings, term) },
-                    onClear = { if (active) histories?.clear(SearchHistoryScope.Settings) }, enabled = active)
-            }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
-                contentPadding = PaddingValues(EviloLayout.PagePadding), verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
-                if (normalizedQuery.isNotEmpty() && results.isEmpty()) item {
-                    EviloAnimatedText(stringResource(Res.string.settings_search_empty))
+                contentPadding = PaddingValues(start = EviloLayout.PagePadding, end = EviloLayout.PagePadding,
+                    top = EviloSpacing.ExtraSmall, bottom = EviloLayout.PagePadding),
+                verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
+                if (history.isNotEmpty()) item(key = "search.history") {
+                    EviloSearchHistoryChips(history,
+                        onPick = { term ->
+                            if (active) { histories?.record(SearchHistoryScope.Settings, term); submit(term) }
+                        },
+                        onRemove = { term -> if (active) histories?.remove(SearchHistoryScope.Settings, term) },
+                        onClear = { if (active) histories?.clear(SearchHistoryScope.Settings) }, enabled = active)
                 }
                 items(results, key = { it.itemId }) { result ->
                     // Results identify the destination without repeating its long description

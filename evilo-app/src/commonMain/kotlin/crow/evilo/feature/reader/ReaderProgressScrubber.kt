@@ -1,6 +1,7 @@
 package crow.evilo.feature.reader
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -149,6 +150,7 @@ private fun ReaderScrubPreview(state: MediaBrowserState, unit: Int, count: Int, 
     Box(
         Modifier.width(PreviewImageWidth).height(PreviewImageHeight).clip(MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)
             .clearAndSetSemantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {

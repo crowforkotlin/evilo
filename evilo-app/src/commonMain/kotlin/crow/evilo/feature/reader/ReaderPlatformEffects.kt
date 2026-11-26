@@ -1,8 +1,10 @@
 package crow.evilo.feature.reader
 
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 
@@ -24,6 +26,45 @@ internal interface ReaderPlatformEffects {
 
 @Composable
 internal expect fun rememberReaderPlatformEffects(): ReaderPlatformEffects
+
+/** System-bar visibility is independent of the browser's brightness/orientation lease. */
+internal interface ReaderSystemBarsEffects {
+    val immersive: Boolean
+    fun apply(visible: Boolean)
+    fun close()
+    fun setFailureHandler(onFailure: () -> Unit) = Unit
+}
+
+@Composable
+internal expect fun rememberReaderSystemBarsEffects(): ReaderSystemBarsEffects
+
+@Composable
+internal expect fun readerControlsWindowInsets(): WindowInsets
+
+@Composable
+internal fun ReaderSystemBarsEffect(effects: ReaderSystemBarsEffects, active: Boolean, visible: Boolean,
+    onError: () -> Unit) {
+    val latestError = rememberUpdatedState(onError)
+    DisposableEffect(effects, active) {
+        effects.setFailureHandler { latestError.value() }
+        onDispose {
+            try { effects.close() }
+            catch (_: Exception) { latestError.value() }
+        }
+    }
+    SideEffect {
+        if (active) {
+            try { effects.apply(visible) }
+            catch (_: Exception) { latestError.value() }
+        }
+    }
+}
+
+internal object UnsupportedReaderSystemBarsEffects : ReaderSystemBarsEffects {
+    override val immersive = false
+    override fun apply(visible: Boolean) = Unit
+    override fun close() = Unit
+}
 
 /** Key callbacks belong to the active reader's viewport, never a global Activity listener. */
 internal expect fun Modifier.readerVolumeKeys(enabled: Boolean, onPage: (Int) -> Unit): Modifier

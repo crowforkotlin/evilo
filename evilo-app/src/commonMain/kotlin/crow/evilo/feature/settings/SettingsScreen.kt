@@ -116,14 +116,14 @@ internal fun SettingsScreen(state: PluginHomeState, section: SettingsSection, ho
                 }
                 SettingsSection.APPEARANCE -> {
                     item(key = "appearance.theming") { SettingsSearchAnchor("appearance.theming") {
-                        EviloSettingsGroup(stringResource(Res.string.goal_settings_theme_title)) {
+                        SettingsDetailGroup {
                             SettingLink(EviloIcons.Palette, stringResource(Res.string.goal_settings_theme_title),
                                 stringResource(Res.string.goal_settings_theme_summary)) {
                                 pageDispatch(PluginHomeIntent.ShowSettings(SettingsSection.THEMING))
                             }
                         }
                     } }
-                    item(key = "appearance.fonts") { SettingsSearchAnchor("appearance.fonts") { EviloSettingsGroup(stringResource(Res.string.goal_settings_font_title)) {
+                    item(key = "appearance.fonts") { SettingsSearchAnchor("appearance.fonts") { SettingsDetailGroup {
                         SettingLink(EviloIcons.Font, stringResource(Res.string.goal_settings_font_title),
                             stringResource(Res.string.goal_settings_font_summary)) {
                             pageDispatch(PluginHomeIntent.ShowSettings(SettingsSection.FONTS))

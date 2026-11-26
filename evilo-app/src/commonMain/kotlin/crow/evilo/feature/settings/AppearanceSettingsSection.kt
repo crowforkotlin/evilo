@@ -65,7 +65,7 @@ internal fun AppearanceSettingsSection() {
                 }
             }
         }
-        AppearanceSettingsGroup("appearance.presets", stringResource(Res.string.appearance_presets)) {
+        AppearanceSettingsGroup("appearance.presets", stringResource(Res.string.appearance_presets), tintContent = false) {
             AppearanceThemeCarousel(
                 settings = state.settings,
                 enabled = enabled,
@@ -77,7 +77,7 @@ internal fun AppearanceSettingsSection() {
                 onViewAll = { previewedPreset -> if (enabled) sheetPreset = previewedPreset },
             )
         }
-        AppearanceSettingsGroup("appearance.custom_colors", stringResource(Res.string.appearance_custom_colors)) {
+        AppearanceSettingsGroup("appearance.custom_colors", stringResource(Res.string.appearance_custom_colors), tintContent = false) {
             AppearanceCustomColorsEditor(
                 settings = state.settings.copy(preset = ThemePreset.CUSTOM, customColors = draft),
                 savedColors = custom,
@@ -106,8 +106,10 @@ internal fun AppearanceSettingsSection() {
 }
 
 @Composable
-private fun AppearanceSettingsGroup(itemId: String, title: String, content: @Composable ColumnScope.() -> Unit) {
-    SettingsSearchAnchor(itemId) { EviloSettingsGroup(title, content = content) }
+private fun AppearanceSettingsGroup(itemId: String, title: String, tintContent: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit) {
+    // Preview palettes remain unchanged; those groups receive only the temporary outline.
+    SettingsSearchAnchor(itemId, tintContent) { EviloSettingsGroup(title, content = content) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

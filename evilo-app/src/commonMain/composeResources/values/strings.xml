@@ -337,7 +337,7 @@
     <string name="font_apply">Apply</string>
     <string name="font_applied">Applied</string>
     <string name="font_applying">Applying…</string>
-    <string name="font_progress">Downloading: %1$d%%</string>
+    <string name="font_progress">Downloading: %1$d%</string>
     <string name="font_download_size">Download size: %1$d KiB</string>
     <string name="font_downloaded_size">Downloaded: %1$d KiB</string>
     <string name="font_source">Font release and source</string>

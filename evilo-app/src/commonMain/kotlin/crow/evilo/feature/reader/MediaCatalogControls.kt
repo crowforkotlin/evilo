@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,6 +55,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
@@ -199,60 +205,78 @@ internal fun MediaCatalogSearch(query: String, onQuery: (String) -> Unit, onSear
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun MediaCatalogFloatingControls(page: Int, filtered: Boolean, hasSavedPosition: Boolean,
+internal fun MediaCatalogFloatingControls(position: Int, itemCount: Int, filtered: Boolean, hasSavedPosition: Boolean,
     onJump: () -> Unit, onFilter: () -> Unit, onSearch: () -> Unit, modifier: Modifier = Modifier,
     showSearch: Boolean = true, showProviderFilters: Boolean = false) {
     val active = LocalEviloPageActive.current
-    var hintVisible by remember(page) { mutableStateOf(false) }
-    var hintHeld by remember(page) { mutableStateOf(false) }
-    var pageBounds by remember(page) { mutableStateOf<Rect?>(null) }
+    var hintVisible by remember { mutableStateOf(false) }
+    var hintHeld by remember { mutableStateOf(false) }
+    var positionBounds by remember { mutableStateOf<Rect?>(null) }
     val latestActive by rememberUpdatedState(active)
     val latestJump by rememberUpdatedState(onJump)
     val hint = stringResource(Res.string.media_catalog_page_hint)
     val jumpLabel = stringResource(if (hasSavedPosition) Res.string.media_catalog_restore_position else Res.string.media_catalog_top)
     val filterLabel = stringResource(Res.string.media_detail_provider_filters)
     val filterState = stringResource(Res.string.media_detail_provider_filters_active)
-    EviloGlassSurface(modifier.widthIn(max = EviloLayout.ToastMaxWidth)) {
-        Row(Modifier.padding(horizontal = EviloSpacing.Small, vertical = EviloSpacing.ExtraSmall),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
-            if (page > 0) {
-                Box(Modifier.weight(1f).heightIn(min = EviloLayout.MinimumTouchTarget)
-                    .onGloballyPositioned {
-                        val positioned = it.boundsInWindow()
-                        if (hintVisible && pageBounds != positioned) hintVisible = false
-                        pageBounds = positioned
-                    }.pointerInput(page, active) {
-                        if (active) detectTapGestures(
-                            onPress = {
-                                try { tryAwaitRelease() }
-                                finally { hintVisible = false; hintHeld = false }
-                            },
-                            onTap = {},
-                            onDoubleTap = { if (latestActive) { hintVisible = false; latestJump() } },
-                            onLongPress = { if (latestActive) { hintHeld = true; hintVisible = true } },
-                        )
-                    }.semantics {
-                        this.onClick(label = hint) { hintHeld = false; hintVisible = active; active }
-                        customActions = listOf(CustomAccessibilityAction(jumpLabel) { if (active) onJump(); active })
-                    },
-                    contentAlignment = Alignment.Center) {
-                    Text(stringResource(Res.string.media_catalog_source_page, page),
-                        style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    crow.evilo.ui.EviloFullTextTooltip(hint, onDismiss = { hintVisible = false },
-                        anchorBounds = pageBounds, visible = hintVisible && active,
-                        held = hintHeld, timeoutMillis = if (hintHeld) null else 10_000L)
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
+        if (itemCount > 0) {
+            Box(Modifier.widthIn(min = EviloLayout.MinimumTouchTarget, max = EviloLayout.ToastMaxWidth)
+                .heightIn(min = EviloLayout.MinimumTouchTarget)
+                .onGloballyPositioned {
+                    val positioned = it.boundsInWindow()
+                    if (hintVisible && positionBounds != positioned) hintVisible = false
+                    positionBounds = positioned
+                }.pointerInput(active) {
+                    if (active) detectTapGestures(
+                        onPress = {
+                            try { tryAwaitRelease() }
+                            finally { hintVisible = false; hintHeld = false }
+                        },
+                        onTap = {},
+                        onDoubleTap = { if (latestActive) { hintVisible = false; latestJump() } },
+                        onLongPress = { if (latestActive) { hintHeld = true; hintVisible = true } },
+                    )
+                }.semantics {
+                    this.onClick(label = hint) { hintHeld = false; hintVisible = active; active }
+                    customActions = listOf(CustomAccessibilityAction(jumpLabel) { if (active) onJump(); active })
+                }, contentAlignment = Alignment.CenterLeft) {
+                MediaCatalogPositionText("${position.coerceIn(1, itemCount)} / $itemCount",
+                    Modifier.padding(horizontal = EviloSpacing.Small))
+                crow.evilo.ui.EviloFullTextTooltip(hint, onDismiss = { hintVisible = false },
+                    anchorBounds = positionBounds, visible = hintVisible && active,
+                    held = hintHeld, timeoutMillis = if (hintHeld) null else 10_000L)
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        if (showProviderFilters || showSearch) EviloGlassSurface {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (showProviderFilters) IconButton(onClick = onFilter, enabled = active,
+                    modifier = Modifier.semantics { if (filtered) stateDescription = filterState }) {
+                    Icon(EviloIcons.Tune, filterLabel, tint = if (filtered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                 }
-            }
-            if (showProviderFilters) IconButton(onClick = onFilter, enabled = active,
-                modifier = Modifier.semantics { if (filtered) stateDescription = filterState }) {
-                Icon(EviloIcons.Tune, filterLabel, tint = if (filtered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-            }
-            if (showSearch) IconButton(onClick = onSearch, enabled = active) {
-                Icon(EviloIcons.Search, stringResource(Res.string.source_search))
+                if (showSearch) IconButton(onClick = onSearch, enabled = active) {
+                    Icon(EviloIcons.Search, stringResource(Res.string.source_search))
+                }
             }
         }
     }
+}
+
+@Composable
+private fun MediaCatalogPositionText(text: String, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+    Text(text, modifier = modifier.padding(2.dp).drawWithContent {
+        val measured = layout
+        if (measured == null) drawContent() else {
+            // Drawing order inspired by cutmangax-source ReaderInfoBarView.drawTextOutline
+            // (Apache-2.0): surface-colored stroke, then foreground fill. No Android code copied.
+            drawText(measured, color = colors.surface.copy(alpha = 0.9f), drawStyle = Stroke(2.dp.toPx()))
+            drawText(measured, color = colors.onSurface)
+        }
+    }, style = MaterialTheme.typography.labelLarge, color = colors.onSurface, textAlign = TextAlign.Left,
+        maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = { layout = it })
 }
 
 @OptIn(ExperimentalFoundationApi::class)

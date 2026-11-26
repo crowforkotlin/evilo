@@ -3,6 +3,7 @@ package crow.evilo.feature.reader
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -29,6 +31,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -142,6 +145,13 @@ internal fun ReaderScreen(state: MediaBrowserState, session: MediaSourceSession,
         var retainedOffset by rememberSaveable(chapter.id) { mutableIntStateOf(0) }
         LaunchedEffect(novelPosition) { if (novel) position.intValue = novelPosition.pageIndex }
         val toasts = LocalEviloToastState.current
+        val systemBars = rememberReaderSystemBarsEffects()
+        val platformFailure = stringResource(Res.string.reader_platform_failed)
+        ReaderSystemBarsEffect(systemBars, active, visible = chrome || imeVisible || chapterPicker || !guideEnabled) {
+            toasts.show(platformFailure, error = true)
+        }
+        val viewportInsets = if (systemBars.immersive) WindowInsets.displayCutout else WindowInsets.safeDrawing
+        val controlsInsets = readerControlsWindowInsets()
         val guideSaveFailure = stringResource(Res.string.reader_guide_save_failed)
         val guideEligible = active && guideEnabled && !imeVisible && !chapterPicker && chapterContent != null &&
             experience.initialized && unitCount > 0 && state.access.isEmpty()
@@ -230,16 +240,17 @@ internal fun ReaderScreen(state: MediaBrowserState, session: MediaSourceSession,
                 }
                 if (delta == 0) false else { turnPage(delta); true }
             }
-        }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)), contentAlignment = Alignment.Center) {
-            val viewportWidth = minOf(maxWidth, EviloLayout.ReaderMaxWidth)
+        }, contentAlignment = Alignment.Center) {
+            val readerWidth = minOf(maxWidth, EviloLayout.ReaderMaxWidth)
             val tap: () -> Unit = { if (active) chrome = !chrome }
             val horizontal = readerUsesHorizontalAxis(settings)
             // Reader direction is explicit and must not be reversed a second time by UI language.
             val entrance = mediaContentEntrance(state.content != null)
-            // The outer surface paints the inset; only the viewport and controls avoid it.
-            BoxWithConstraints(Modifier.width(viewportWidth).fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Bottom))
+            // Content keeps the same bounds when Android bars appear, including transient swipes.
+            BoxWithConstraints(Modifier.width(readerWidth).fillMaxSize()
+                .windowInsetsPadding(viewportInsets)
                 .then(if (state.content != null) entrance else Modifier)) {
+            val viewportWidth = maxWidth
             val viewportHeight = maxHeight
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 androidx.compose.runtime.SideEffect { wideViewport = viewportWidth >= 720.dp }
@@ -335,7 +346,7 @@ internal fun ReaderScreen(state: MediaBrowserState, session: MediaSourceSession,
             AnimatedVisibility(chrome, Modifier.align(Alignment.TopCenter), enter = fadeIn(EviloMotion.componentSpec()),
                 exit = fadeOut(EviloMotion.exitSpec())) {
                 ReaderToolbar(state.selectedItem?.title.orEmpty(), chapter.title, !imeVisible, onBack, onClose, onSettings,
-                    onChapters = { chapterPicker = true })
+                    onChapters = { chapterPicker = true }, insets = controlsInsets)
             }
             AnimatedVisibility(chrome, Modifier.align(Alignment.BottomCenter), enter = fadeIn(EviloMotion.componentSpec()),
                 exit = fadeOut(EviloMotion.exitSpec())) {
@@ -343,7 +354,7 @@ internal fun ReaderScreen(state: MediaBrowserState, session: MediaSourceSession,
                 Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(
                     scheme.surfaceContainer.copy(alpha = 0f), scheme.surfaceContainer.copy(alpha = 0.9f))))) {
                     Column(Modifier.fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
+                        .windowInsetsPadding(controlsInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
                         EviloBarTransition(!imeVisible, alignment = Alignment.Bottom) {
                             ReaderControls(state, position, unitCount, images, readerReverseLayout(settings),
                                 active && chrome && !imeVisible, goTo, onChapter,
@@ -355,11 +366,11 @@ internal fun ReaderScreen(state: MediaBrowserState, session: MediaSourceSession,
                 }
             }
             if (!chrome && !imeVisible) IconButton(onClick = { chrome = true }, modifier = Modifier.align(Alignment.BottomEnd)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(EviloSpacing.Small)) {
+                .windowInsetsPadding(viewportInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).padding(EviloSpacing.Small)) {
                 Icon(EviloIcons.Tune, stringResource(Res.string.reader_show_controls), tint = scheme.onBackground)
             }
             if (!chrome && !imeVisible && settings.showPageIndicator && unitCount > 0) Surface(Modifier.align(Alignment.BottomCenter)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(EviloSpacing.Small),
+                .windowInsetsPadding(viewportInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).padding(EviloSpacing.Small),
                 shape = MaterialTheme.shapes.small, color = scheme.surfaceContainer.copy(alpha = 0.72f)) {
                 EviloAnimatedText(if (novel) stringResource(Res.string.reader_section_position, position.intValue + 1, unitCount)
                     else readerUnitLabel(state, position.intValue.coerceIn(0, unitCount - 1), unitCount),
@@ -373,10 +384,10 @@ internal fun ReaderScreen(state: MediaBrowserState, session: MediaSourceSession,
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReaderToolbar(title: String, chapter: String, visible: Boolean, onBack: () -> Unit, onClose: () -> Unit,
-    onSettings: () -> Unit, onChapters: () -> Unit) {
+    onSettings: () -> Unit, onChapters: () -> Unit, insets: WindowInsets) {
     Surface(color = MaterialTheme.colorScheme.surface,
         shadowElevation = if (visible) crow.evilo.ui.EviloElevation.AppBar else crow.evilo.ui.EviloElevation.Flat) {
-        Column(Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets)) {
+        Column(Modifier.fillMaxWidth().windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))) {
         EviloBarTransition(visible) {
         TopAppBar(title = {
             Column {
@@ -422,8 +433,8 @@ private fun ReaderControls(state: MediaBrowserState, position: State<Int>, count
             horizontalAlignment = Alignment.CenterHorizontally) {
             if (showPreview && count > 0) ReaderPageThumbnails(state, position.value, count, images, reverse, enabled,
                 onPage, attemptFor, onReload)
-            if (count > 0 && (position.value == 0 || position.value == count - 1)) EviloAnimatedText(
-                stringResource(if (position.value == 0) Res.string.reader_first_page else Res.string.reader_last_page),
+            if (count > 1 && position.value == count - 1) EviloAnimatedText(
+                stringResource(Res.string.reader_last_page),
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
                 identity = labelIdentity)
             if (count > 0) EviloAnimatedText(if (novel) stringResource(Res.string.reader_section_position, position.value + 1, count)
@@ -431,7 +442,7 @@ private fun ReaderControls(state: MediaBrowserState, position: State<Int>, count
                 Modifier.padding(top = EviloSpacing.Small), style = MaterialTheme.typography.labelMedium,
                 identity = labelIdentity)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { adjacent.first?.let(onChapter) }, enabled = enabled && adjacent.first != null && !state.busy) {
+                ReaderChapterButton(onClick = { adjacent.first?.let(onChapter) }, enabled = enabled && adjacent.first != null && !state.busy) {
                     Icon(EviloIcons.PreviousChapter, stringResource(Res.string.source_previous_chapter))
                 }
                 Box(Modifier.weight(1f)) {
@@ -442,13 +453,22 @@ private fun ReaderControls(state: MediaBrowserState, position: State<Int>, count
                             novelTarget = null
                         }, valueRange = 0f..(count - 1).toFloat(), enabled = enabled, interactionSource = seekInteraction)
                 }
-                IconButton(onClick = { adjacent.second?.let(onChapter) }, enabled = enabled && adjacent.second != null && !state.busy) {
+                ReaderChapterButton(onClick = { adjacent.second?.let(onChapter) }, enabled = enabled && adjacent.second != null && !state.busy) {
                     Icon(EviloIcons.NextChapter, stringResource(Res.string.source_next_chapter))
                 }
             }
             EviloAnimatedText(stringResource(Res.string.reader_chapter_position, groupPosition + 1, groupEntries.size),
                 style = MaterialTheme.typography.labelSmall, identity = labelIdentity)
         }
+    }
+}
+
+@Composable
+private fun ReaderChapterButton(onClick: () -> Unit, enabled: Boolean, content: @Composable () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(shape = CircleShape, color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.45f))) {
+        IconButton(onClick = onClick, enabled = enabled, content = content)
     }
 }
 

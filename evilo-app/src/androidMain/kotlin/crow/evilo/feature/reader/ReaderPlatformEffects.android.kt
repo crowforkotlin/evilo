@@ -5,7 +5,15 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.view.KeyEvent
+import android.view.View
+import android.view.ViewTreeObserver
+import android.view.Window
 import android.view.WindowManager
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -13,12 +21,116 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 
 @Composable
 internal actual fun rememberReaderPlatformEffects(): ReaderPlatformEffects {
     val context = LocalContext.current
     val activity = context.readerActivity()
     return remember(activity) { activity?.let(::AndroidReaderPlatformEffects) ?: UnsupportedReaderPlatformEffects }
+}
+
+@Composable
+internal actual fun rememberReaderSystemBarsEffects(): ReaderSystemBarsEffects {
+    val activity = LocalContext.current.readerActivity()
+    return remember(activity) { activity?.let(::AndroidReaderSystemBarsEffects) ?: UnsupportedReaderSystemBarsEffects }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal actual fun readerControlsWindowInsets(): WindowInsets =
+    WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+
+// AnimatedContent retains outgoing chapters. Their disposal must not restore bars
+// after the incoming chapter has claimed the same Activity window.
+private val readerSystemBarTypes = WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars()
+private val readerSystemBarsOwners = WeakHashMap<Window, ReaderSystemBarsSnapshot>()
+
+private class ReaderSystemBarsSnapshot(
+    val visibleTypes: Int,
+    val behavior: Int,
+    var owner: WeakReference<AndroidReaderSystemBarsEffects>? = null,
+)
+
+private class AndroidReaderSystemBarsEffects(private val activity: Activity) : ReaderSystemBarsEffects {
+    override val immersive = true
+    private var snapshot: ReaderSystemBarsSnapshot? = null
+    private var visible: Boolean? = null
+    private var onFailure: () -> Unit = {}
+    private var focusObserver: ViewTreeObserver? = null
+    private val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+        if (focused && snapshot?.owner?.get() === this) {
+            try { updateBars() }
+            catch (_: Exception) { onFailure() }
+        }
+    }
+
+    override fun setFailureHandler(onFailure: () -> Unit) { this.onFailure = onFailure }
+
+    @Suppress("DEPRECATION")
+    override fun apply(visible: Boolean) {
+        val window = activity.window
+        val decor = window.decorView
+        val controller = WindowCompat.getInsetsController(window, decor)
+        val state = readerSystemBarsOwners.getOrPut(window) {
+            val insets = ViewCompat.getRootWindowInsets(decor)
+            val flags = decor.systemUiVisibility
+            val statusVisible = insets?.isVisible(WindowInsetsCompat.Type.statusBars())
+                ?: (flags and View.SYSTEM_UI_FLAG_FULLSCREEN == 0)
+            val navigationVisible = insets?.isVisible(WindowInsetsCompat.Type.navigationBars())
+                ?: (flags and View.SYSTEM_UI_FLAG_HIDE_NAVIGATION == 0)
+            ReaderSystemBarsSnapshot(
+                (if (statusVisible) WindowInsetsCompat.Type.statusBars() else 0) or
+                    (if (navigationVisible) WindowInsetsCompat.Type.navigationBars() else 0),
+                controller.systemBarsBehavior,
+            )
+        }
+        val changed = state.owner?.get() !== this || this.visible != visible
+        state.owner = WeakReference(this)
+        snapshot = state
+        this.visible = visible
+        if (focusObserver == null) {
+            focusObserver = decor.viewTreeObserver.also { it.addOnWindowFocusChangeListener(focusListener) }
+        }
+        if (changed) updateBars()
+    }
+
+    private fun updateBars() {
+        val window = activity.window
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (visible == true) controller.show(readerSystemBarTypes) else controller.hide(readerSystemBarTypes)
+    }
+
+    override fun close() {
+        focusObserver?.takeIf { it.isAlive }?.removeOnWindowFocusChangeListener(focusListener)
+        focusObserver = null
+        val state = snapshot ?: return
+        snapshot = null
+        visible = null
+        if (state.owner?.get() !== this) return
+        state.owner = null
+        val window = activity.window
+        val decor = window.decorView
+        // Wait until this composition has given an incoming reader a chance to claim it.
+        decor.post {
+            if (readerSystemBarsOwners[window] === state && state.owner?.get() == null) {
+                try {
+                    val controller = WindowCompat.getInsetsController(window, decor)
+                    controller.systemBarsBehavior = state.behavior
+                    val hiddenTypes = readerSystemBarTypes and state.visibleTypes.inv()
+                    if (state.visibleTypes != 0) controller.show(state.visibleTypes)
+                    if (hiddenTypes != 0) controller.hide(hiddenTypes)
+                    readerSystemBarsOwners.remove(window)
+                } catch (_: Exception) { onFailure() }
+            }
+        }
+    }
 }
 
 internal actual fun Modifier.readerVolumeKeys(enabled: Boolean, onPage: (Int) -> Unit): Modifier =

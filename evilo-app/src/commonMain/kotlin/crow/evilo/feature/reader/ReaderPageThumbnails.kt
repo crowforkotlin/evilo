@@ -1,6 +1,7 @@
 package crow.evilo.feature.reader
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +63,9 @@ internal fun ReaderPageThumbnails(state: MediaBrowserState, currentUnit: Int, co
             val label = readerUnitLabel(state, unit, count)
             Box(Modifier.width(64.dp).height(96.dp).clip(MaterialTheme.shapes.medium)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .border(if (current) 2.dp else 1.dp,
+                    if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    MaterialTheme.shapes.medium)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
                     enabled = enabled, onClickLabel = label) { onPage(unit) }
                 .semantics { selected = current }, contentAlignment = Alignment.Center) {
@@ -89,7 +93,7 @@ internal fun readerThumbnailRequest(images: SessionImages, url: String?, headers
         ?.memoryCachePolicy(CachePolicy.ENABLED)
         ?.build()
 
-/** Contrast stays on the lower image edge; the image itself has no stroke or shadow. */
+/** The number keeps its own contrast over the lower image edge. */
 @Composable
 internal fun ReaderThumbnailLabel(label: String, current: Boolean = false, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().height(32.dp)
