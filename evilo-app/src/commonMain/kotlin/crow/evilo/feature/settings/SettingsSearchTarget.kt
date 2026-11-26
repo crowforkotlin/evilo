@@ -12,8 +12,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,14 +25,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
-import crow.evilo.app.resources.*
-import crow.evilo.feature.browse.PluginHomeIntent
 import crow.evilo.feature.browse.SettingsSearchTarget
 import crow.evilo.ui.EviloMotion
 import crow.evilo.ui.EviloLayout
 import crow.evilo.ui.LocalEviloAnimatedVisibilityScope
 import crow.evilo.ui.LocalEviloPageActive
-import org.jetbrains.compose.resources.stringResource
 
 internal val LocalSettingsSearchTarget = staticCompositionLocalOf<SettingsSearchTarget?> { null }
 internal val LocalSettingsSearchItem = staticCompositionLocalOf<SettingsSearchItem?> { null }
@@ -94,23 +89,13 @@ internal fun SettingsSearchAnchor(itemId: String, content: @Composable () -> Uni
         .onGloballyPositioned { placed = true }) { content() }
 }
 
-@Composable
-internal fun SettingsSearchTargetRow(target: SettingsSearchTarget, title: String, dispatch: (PluginHomeIntent) -> Unit) {
-    TextButton(onClick = { dispatch(PluginHomeIntent.Back) }, modifier = Modifier.fillMaxWidth(),
-        enabled = LocalEviloPageActive.current) {
-        Column {
-            Text(stringResource(Res.string.settings_search_target, target.query, title), style = MaterialTheme.typography.labelLarge)
-            Text(stringResource(Res.string.settings_search_return), style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
 internal fun settingsLazyKeys(section: crow.evilo.feature.browse.SettingsSection): List<String> = when (section) {
     crow.evilo.feature.browse.SettingsSection.BROWSE -> listOf("browse.display", "browse.content")
     crow.evilo.feature.browse.SettingsSection.PLUGINS -> listOf("plugins.manage", "plugins.updates")
     crow.evilo.feature.browse.SettingsSection.IMAGES -> listOf("images")
-    crow.evilo.feature.browse.SettingsSection.APPEARANCE -> listOf("appearance.theming", "appearance.page_transition", "appearance.fonts")
-    crow.evilo.feature.browse.SettingsSection.SECURITY -> listOf("security", "security.safety", "security.scope")
+    crow.evilo.feature.browse.SettingsSection.APPEARANCE -> listOf("appearance.theming", "appearance.fonts")
+    crow.evilo.feature.browse.SettingsSection.THEMING -> listOf("appearance.theming")
+    crow.evilo.feature.browse.SettingsSection.SECURITY -> listOf("security")
     crow.evilo.feature.browse.SettingsSection.ABOUT -> listOf("about", "about.licenses")
     crow.evilo.feature.browse.SettingsSection.FONTS -> listOf("fonts")
     else -> emptyList()

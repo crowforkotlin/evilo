@@ -22,34 +22,40 @@ internal expect suspend fun createDownloadedFont(context: PlatformContext, font:
 internal class AppFontLoader(private val context: PlatformContext) : FontLoader {
     private val families = MutableStateFlow<Map<String, AppFont>>(emptyMap())
     private val preparation = kotlinx.coroutines.sync.Mutex()
-    private val digests = mutableMapOf<String, String>()
-    private val retired = mutableListOf<AppFont>()
+    private val active = MutableStateFlow<Map<String, String>>(emptyMap())
+    private fun key(font: EviloFont) = "${font.id}:${font.sha256}:${font.weight}"
     override suspend fun prepare(font: EviloFont, bytes: ByteArray) = preparation.withLock {
-        val digest = bytes.toByteString().sha256().hex()
-        if (digests[font.id] != digest) {
-            // Keep an acquired native typeface owned even if cancellation arrives at a dispatcher handoff.
+        check(bytes.toByteString().sha256().hex() == font.sha256) { "Font checksum mismatch." }
+        val revision = key(font)
+        if (families.value[revision] == null) {
+            // Retain all acquired revisions until environment disposal; Compose may still draw an old family.
             withContext(kotlinx.coroutines.NonCancellable) {
                 val family = createDownloadedFont(context, font, bytes)
-                // Outgoing Compose content can still hold the previous family until environment disposal.
-                families.value[font.id]?.let { retired += it }
-                families.update { it + (font.id to family) }
-                digests[font.id] = digest
+                families.update { it + (revision to family) }
             }
         }
     }
-    fun family(id: String): FontFamily = families.value[id]?.family ?: FontFamily.Default
+    override fun activate(font: EviloFont) {
+        if (!font.isSystem) {
+            check(families.value[key(font)] != null) { "Font revision has not been prepared." }
+            active.update { it + (font.id to key(font)) }
+        }
+    }
+    fun family(id: String): FontFamily = active.value[id]?.let { families.value[it]?.family } ?: FontFamily.Default
+    fun family(font: EviloFont): FontFamily = families.value[key(font)]?.family ?: FontFamily.Default
     suspend fun close() = preparation.withLock {
-        val owned = families.value.values.toList() + retired
+        val owned = families.value.values.toList()
         families.value = emptyMap()
-        digests.clear()
-        retired.clear()
+        active.value = emptyMap()
         crow.evilo.architecture.closeResources(*owned.map { font -> suspend { font.close() } }.toTypedArray())
     }
 }
 
 internal class FileSystemFontFiles(private val directory: Path) : FontFiles {
     override suspend fun read(font: EviloFont): ByteArray? = withContext(Dispatchers.Default) {
-        val path = path(font)
+        val revision = path(font)
+        val legacy = directory / "${font.id}.ttf"
+        val path = if (FileSystem.SYSTEM.exists(revision)) revision else legacy
         if (!FileSystem.SYSTEM.exists(path)) return@withContext null
         check(FileSystem.SYSTEM.metadata(path).size == font.size) { "Stored font size does not match the catalog." }
         FileSystem.SYSTEM.read(path) {
@@ -74,8 +80,8 @@ internal class FileSystemFontFiles(private val directory: Path) : FontFiles {
         }
     }
     private fun path(font: EviloFont): Path {
-        require(FontCatalog.find(font.id) == font && !font.isSystem) { "Unknown font file." }
-        return directory / "${font.id}.ttf"
+        require(FontCatalog.validStoredFont(font)) { "Invalid font revision." }
+        return directory / "${font.id}-${font.sha256}.ttf"
     }
 }
 

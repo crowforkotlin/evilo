@@ -69,6 +69,13 @@ class CatalogParser {
                 require(release.manifestSha256 != null) { "Publisher-signed releases must pin their manifest SHA-256." }
             }
             require(Instant.parse(release.publishedAt) in created..updated) { "Release publication date is outside plugin dates." }
+            crow.evilo.plugin.api.validateProtocolRequirement(release.protocol)
+            require(release.protocol.major == 1 && release.protocol.minimumMinor == 0 && release.protocol.requiredCapabilities.all {
+                it in setOf(crow.evilo.plugin.api.HOST_MEDIA_CAPABILITY, crow.evilo.plugin.api.HOST_HTTP_CAPABILITY,
+                    crow.evilo.plugin.api.HOST_STORAGE_CAPABILITY)
+            } || release.minimumHostVersionCode >= crow.evilo.plugin.api.CONFIGURATION_MINIMUM_HOST_VERSION_CODE) {
+                "Required new protocol features must protect older hosts with minimumHostVersionCode."
+            }
             require(release.minimumHostVersionCode > 0 &&
                 (release.maximumHostVersionCode == null || release.maximumHostVersionCode >= release.minimumHostVersionCode)) {
                 "Invalid host version range."

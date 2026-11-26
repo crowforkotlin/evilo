@@ -28,7 +28,7 @@ internal fun normalizePluginJson(plugin: JsonObject): JsonObject {
     require(versions.isNotEmpty()) { "A plugin must list at least one available version." }
     val fields = plugin.toMutableMap()
     // Only omitted fields inherit defaults; an explicit release override is never merged or replaced.
-    val inherited = listOf("kinds", "languages", "sourceUrl", "signing")
+    val inherited = listOf("kinds", "languages", "sourceUrl", "signing", "protocol")
         .mapNotNull { key -> plugin[key]?.let { key to it } }.toTypedArray()
     val releases = versions.map { normalizeDates(it.jsonObject.withDefaults(*inherited), "publishedAt") }
     val latest = releases.maxBy { release ->

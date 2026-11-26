@@ -1,0 +1,34 @@
+package crow.evilo.feature.reader
+
+import coil3.request.ImageRequest
+import coil3.request.maxBitmapSize
+import coil3.size.Dimension
+import coil3.size.Size
+import crow.evilo.app.SessionImages
+
+/** Display groups keep source unit identities; seek, progress and export never use spread indices. */
+internal fun readerDisplayGroups(state: MediaBrowserState, settings: ReaderSettings, wideViewport: Boolean): List<List<Int>> {
+    val content = state.content ?: return emptyList()
+    val prefix = state.readerTextBlocks.size + content.streams.size
+    val spread = if (settings.layout == ReaderLayout.PAGED) settings.spread else ReaderSpread.SINGLE
+    return List(prefix) { listOf(it) } + readerImageSpreads(content.images.size, spread, wideViewport)
+        .map { indices -> indices.map { prefix + it } }
+}
+
+internal fun readerDisplayIndex(groups: List<List<Int>>, sourceUnit: Int): Int =
+    groups.indexOfFirst { sourceUnit in it }.takeIf { it >= 0 } ?: 0
+
+internal fun readerImageRequest(images: SessionImages, url: String?, headers: Map<String, String>, attempt: Int,
+    widthPx: Int, heightPx: Int, wholePage: Boolean): ImageRequest? {
+    val width = widthPx.coerceIn(1, 2048)
+    val height = heightPx.coerceIn(1, 2048)
+    return images.request(url, headers, attempt)?.newBuilder()?.size(
+        if (wholePage) Size(width, height) else Size(Dimension(minOf(width, 1024)), Dimension.Undefined))
+        ?.maxBitmapSize(Size(2048, 4096))?.build()
+}
+
+internal fun readerWorkKey(installationKey: String, state: MediaBrowserState): ReaderWorkKey {
+    val id = state.selectedItem?.id
+    return ReaderWorkKey(installationKey.substringBefore(':'), id?.pluginId.orEmpty(),
+        id?.let { "${it.kind.name}:${it.value}" }.orEmpty())
+}

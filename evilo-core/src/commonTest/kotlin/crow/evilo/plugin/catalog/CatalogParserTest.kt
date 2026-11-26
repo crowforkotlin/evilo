@@ -20,6 +20,18 @@ class CatalogParserTest {
     private val parser = CatalogParser()
 
     @Test
+    fun requiredAdditiveFeaturesNeedAnOldHostFloorAndProtocolOverridesReplaceDefaults() {
+        val protocol = crow.evilo.plugin.api.ProtocolRequirement(requiredCapabilities = setOf(HOST_MEDIA_CAPABILITY,
+            crow.evilo.plugin.api.HOST_FILTER_CAPABILITY))
+        val release = catalogRelease().copy(protocol = protocol)
+        assertFailsWith<IllegalArgumentException> { parser.validate(pluginCatalog(listOf(catalogPlugin(listOf(release)))), false) }
+        parser.validate(pluginCatalog(listOf(catalogPlugin(listOf(release.copy(minimumHostVersionCode = 2))))), false)
+        val input = compactCatalogJson().editPlugin { JsonObject(it + ("protocol" to PluginJson.encodeToJsonElement(protocol))) }
+            .editFirstRelease { JsonObject(it + ("protocol" to JsonObject(emptyMap()))) }
+        assertEquals(crow.evilo.plugin.api.ProtocolRequirement(), parser.parse(input.toString(), false).plugins.single().latestRelease.protocol)
+    }
+
+    @Test
     fun emptyCatalogNeedsOnlyItsNameAndPluginList() {
         val catalog = parser.parse("""{"name":"My plugins","plugins":[]}""", false)
         assertEquals(PluginCatalog(PLUGIN_CATALOG_SCHEMA_VERSION, "catalog", "My plugins", "",

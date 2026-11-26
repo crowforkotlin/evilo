@@ -13,6 +13,20 @@ import kotlin.test.assertFailsWith
 
 class ManifestIdentityClientTest {
     @Test
+    fun runtimeDescriptorCannotReplaceSignedConfigurationOrRequirements() {
+        val plugin = catalogPlugin()
+        val signed = plugin.descriptor(plugin.latestRelease)
+        requireRuntimeDescriptorMatch(signed, signed)
+        assertFailsWith<IllegalArgumentException> {
+            requireRuntimeDescriptorMatch(signed.copy(protocol = signed.protocol.copy(optionalCapabilities = setOf("future.optional.v1"))), signed)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            requireRuntimeDescriptorMatch(signed.copy(configuration = crow.evilo.plugin.api.PluginConfiguration(
+                groups = listOf(crow.evilo.plugin.api.PluginFilterGroup("filters", crow.evilo.plugin.api.PluginLabel("Filters"), emptyList())))), signed)
+        }
+    }
+
+    @Test
     fun aChangedManifestIsRejectedBeforeDecodingOrStreamingItsBytes() = runTest {
         val plugin = catalogPlugin()
         val release = plugin.latestRelease

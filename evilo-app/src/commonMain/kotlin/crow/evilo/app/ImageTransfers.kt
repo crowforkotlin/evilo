@@ -1,0 +1,117 @@
+package crow.evilo.app
+
+import crow.evilo.feature.reader.ImageFailure
+import crow.evilo.feature.reader.imageFailure
+import crow.evilo.network.ktor.HttpTransferProgress
+import crow.evilo.network.ktor.redactedHttpOrigin
+import crow.evilo.storage.StoreLock
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+internal class ImageDecodeLease : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<ImageDecodeLease>
+    private val lock = StoreLock()
+    private val releases = mutableListOf<() -> Unit>()
+    fun retain(release: () -> Unit) = lock.withLock { releases += release }
+    fun close() { lock.withLock { releases.toList().also { releases.clear() } }.forEach { it() } }
+}
+
+internal enum class ImageLoadPhase { QUEUED, DOWNLOADING, DECODING, READY, FAILED }
+internal data class ImageMetadata(val width: Int, val height: Int, val mimeType: String, val byteSize: Long)
+internal data class ImageLoadState(val phase: ImageLoadPhase = ImageLoadPhase.QUEUED,
+    val progress: HttpTransferProgress = HttpTransferProgress(), val metadata: ImageMetadata? = null,
+    val origin: String? = null, val failure: ImageFailure? = null)
+internal data class OriginalImage(val bytes: ByteArray, val metadata: ImageMetadata)
+
+/** Raw bytes live only while an active consumer holds the shared transfer, never as a chapter cache.
+ * Three foreground slots are reserved independently of the single speculative slot.
+ */
+internal class ImageTransfers {
+    private val lock = StoreLock()
+    private val lifetime = SupervisorJob()
+    private val scope = CoroutineScope(Dispatchers.Default + lifetime)
+    private val foreground = Semaphore(3)
+    private val speculative = Semaphore(1)
+    private val admission = Semaphore(8)
+    private class Entry(val result: Deferred<OriginalImage>, var background: Boolean, var users: Int = 0)
+    private val active = mutableMapOf<String, Entry>()
+    private val states = linkedMapOf<String, MutableStateFlow<ImageLoadState>>()
+
+    fun observe(key: String, url: String): MutableStateFlow<ImageLoadState> = lock.withLock {
+        states.getOrPut(key) {
+            if (states.size >= 256) states.keys.firstOrNull { it !in active }?.let(states::remove)
+            MutableStateFlow(ImageLoadState(origin = redactedHttpOrigin(url)))
+        }
+    }
+    suspend fun obtain(key: String, url: String, background: Boolean,
+        retainUntilDecoded: ((() -> Unit) -> Unit)? = null,
+        fetch: suspend ((HttpTransferProgress) -> Unit) -> ByteArray): OriginalImage {
+        val existing = lock.withLock {
+            // A queued/running lookahead for another page cannot delay visible demand.
+            if (!background) active.filter { it.key != key && it.value.background }.values.forEach { it.result.cancel() }
+            active[key]?.also { it.users++; if (!background) it.background = false }
+        }
+        val entry = existing ?: run {
+            admission.acquire()
+            var ownsAdmission = false
+            try { lock.withLock {
+                active[key]?.also { it.users++; if (!background) it.background = false } ?: run {
+                    check(lifetime.isActive) { "Image transfers are closed." }
+                    val state = observe(key, url)
+                    val deferred = scope.async(start = CoroutineStart.LAZY) {
+                        (if (background) speculative else foreground).withPermit {
+                            state.update { it.copy(phase = ImageLoadPhase.DOWNLOADING, progress = HttpTransferProgress(), failure = null) }
+                            try {
+                                val bytes = fetch { progress -> state.update { it.copy(progress = progress) } }
+                                currentCoroutineContext().ensureActive()
+                                if (bytes.size > 16 * 1024 * 1024) throw crow.evilo.feature.reader.PluginImageLimitException(maxBytes = 16L * 1024 * 1024)
+                                validatePluginImage(bytes)
+                                val (width, height) = pluginImageDimensions(bytes)
+                                val mime = when {
+                                    bytes[0] == 0x89.toByte() -> "image/png"
+                                    bytes[0] == 0xff.toByte() -> "image/jpeg"
+                                    else -> "image/webp"
+                                }
+                                val metadata = ImageMetadata(width, height, mime, bytes.size.toLong())
+                                state.update { it.copy(phase = ImageLoadPhase.DECODING, metadata = metadata) }
+                                OriginalImage(bytes, metadata)
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (failure: Exception) {
+                                state.update { it.copy(phase = ImageLoadPhase.FAILED, failure = imageFailure(failure, url)) }
+                                throw failure
+                            }
+                        }
+                    }
+                    Entry(deferred, background, 1).also { active[key] = it; ownsAdmission = true; deferred.start() }
+                }
+            } } finally { if (!ownsAdmission) admission.release() }
+        }
+        var retained = false
+        try {
+            val original = entry.result.await()
+            if (retainUntilDecoded != null) {
+                retained = true
+                retainUntilDecoded { releaseEntry(key, entry) }
+            }
+            return original
+        } finally { if (!retained) releaseEntry(key, entry) }
+    }
+    private fun releaseEntry(key: String, entry: Entry) = lock.withLock {
+        entry.users--
+        if (entry.users == 0 && active[key] === entry) {
+            active.remove(key)
+            entry.result.cancel()
+            admission.release()
+        }
+    }
+    fun decoded(key: String, url: String) { observe(key, url).update { it.copy(phase = ImageLoadPhase.READY, failure = null) } }
+    fun failed(key: String, url: String, failure: Throwable) { observe(key, url).update { it.copy(phase = ImageLoadPhase.FAILED, failure = imageFailure(failure, url)) } }
+    fun release(prefix: String) = lock.withLock {
+        active.filterKeys { it.startsWith(prefix) }.values.forEach { it.result.cancel() }
+        states.keys.filter { it.startsWith(prefix) }.forEach(states::remove)
+    }
+    fun clearMetadata() = lock.withLock { states.keys.filter { it !in active }.forEach(states::remove) }
+    fun close() { lifetime.cancel(); lock.withLock { states.clear() } }
+}

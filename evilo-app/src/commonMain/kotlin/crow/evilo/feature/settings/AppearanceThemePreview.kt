@@ -1,5 +1,10 @@
 package crow.evilo.feature.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -30,10 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
@@ -42,6 +45,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import crow.evilo.app.resources.*
@@ -49,6 +53,7 @@ import crow.evilo.appearance.AppearanceSettings
 import crow.evilo.appearance.ThemePreset
 import crow.evilo.ui.EviloIcons
 import crow.evilo.ui.EviloLayout
+import crow.evilo.ui.EviloMotion
 import crow.evilo.ui.EviloRadius
 import crow.evilo.ui.EviloSpacing
 import crow.evilo.ui.eviloColorScheme
@@ -63,20 +68,37 @@ internal fun AppearanceThemeCard(
     enabled: Boolean,
     onSelect: (Offset?) -> Unit,
     modifier: Modifier = Modifier.width(160.dp),
-    onFullscreen: (() -> Unit)? = null,
+    onViewAll: (() -> Unit)? = null,
+    viewAllVisible: Boolean = onViewAll != null,
+    viewAllEnabled: Boolean = enabled,
+    focused: Boolean = selected,
+    focusFraction: Float? = null,
+    opacity: Float? = null,
+    elevation: Dp = 0.dp,
 ) {
     var origin by remember { mutableStateOf<Offset?>(null) }
+    val selectionAlpha by animateFloatAsState(if (focused) 1f else 0.6f,
+        EviloMotion.componentSpec(), label = "theme-focus-alpha")
+    val outlineWidth by animateFloatAsState(if (focused) 3f else EviloLayout.BorderWidth.value,
+        EviloMotion.componentSpec(), label = "theme-focus-outline-width")
+    val outlineColor by animateColorAsState(
+        if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        EviloMotion.componentSpec(), label = "theme-focus-outline-color")
+    // Pager motion supplies its fraction directly; a second tween would lag behind a drag.
+    val focus = focusFraction?.coerceIn(0f, 1f)
+    val visibleOutlineWidth = focus?.let { EviloLayout.BorderWidth.value + (3f - EviloLayout.BorderWidth.value) * it } ?: outlineWidth
+    val visibleOutlineColor = focus?.let { lerp(MaterialTheme.colorScheme.outlineVariant, MaterialTheme.colorScheme.primary, it) } ?: outlineColor
+    val appliedState = stringResource(Res.string.appearance_theme_applied)
     Column(
-        modifier = modifier,
+        modifier = modifier.graphicsLayer { alpha = opacity ?: selectionAlpha },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small),
     ) {
         val cardShape = MaterialTheme.shapes.large
-        Box(Modifier.fillMaxWidth().border(
-            BorderStroke(if (selected) 3.dp else EviloLayout.BorderWidth,
-                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-            cardShape,
-        ).clip(cardShape)) {
+        Box(Modifier.fillMaxWidth().graphicsLayer {
+            shape = cardShape
+            shadowElevation = elevation.toPx()
+        }.border(BorderStroke(visibleOutlineWidth.dp, visibleOutlineColor), cardShape).clip(cardShape)) {
             Surface(
                 modifier = Modifier.fillMaxWidth().onGloballyPositioned { origin = it.boundsInRoot().center }
                     .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(origin) })
@@ -91,28 +113,43 @@ internal fun AppearanceThemeCard(
                         color = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                     ) {
-                        Icon(EviloIcons.Check, null, Modifier.padding(4.dp).size(18.dp))
+                        Icon(EviloIcons.Check, appliedState, Modifier.padding(4.dp).size(18.dp))
                     }
                 }
             }
-            if (onFullscreen != null) Surface(
-                onClick = onFullscreen,
-                enabled = enabled,
-                modifier = Modifier.align(Alignment.BottomEnd).size(EviloLayout.MinimumTouchTarget),
-                shape = RoundedCornerShape(topStart = EviloRadius.Large, topEnd = 0.dp,
-                    bottomEnd = EviloRadius.Large, bottomStart = 0.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                border = BorderStroke(EviloLayout.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(AppearanceFullscreenIcon, stringResource(Res.string.appearance_view_all_themes), Modifier.size(22.dp))
-                }
-            }
+            AppearanceViewAllAction(
+                visible = viewAllVisible && onViewAll != null,
+                enabled = enabled && viewAllEnabled && viewAllVisible,
+                modifier = Modifier.align(Alignment.BottomEnd),
+                onClick = { onViewAll?.invoke() },
+            )
         }
         Text(title, Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
             style = MaterialTheme.typography.labelLarge, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            color = focus?.let { lerp(MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.primary, it) }
+                ?: if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Keep AnimatedVisibility outside layout receivers so it uses the ordinary overload. */
+@Composable
+private fun AppearanceViewAllAction(visible: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    AnimatedVisibility(visible = visible, modifier = modifier,
+        enter = fadeIn(EviloMotion.componentSpec()), exit = fadeOut(EviloMotion.exitSpec())) {
+        Surface(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = Modifier.size(EviloLayout.MinimumTouchTarget),
+            shape = RoundedCornerShape(topStart = EviloRadius.Large, topEnd = 0.dp,
+                bottomEnd = EviloRadius.Large, bottomStart = 0.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(EviloLayout.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(EviloIcons.Fullscreen, stringResource(Res.string.settings_plan_theme_sheet_title), Modifier.size(22.dp))
+            }
+        }
     }
 }
 
@@ -171,15 +208,6 @@ internal fun AppearanceThemePreview(settings: AppearanceSettings, modifier: Modi
         }
     }
 }
-
-private val AppearanceFullscreenIcon = ImageVector.Builder("ThemeFullscreen", 24.dp, 24.dp, 24f, 24f)
-    .addPath(
-        PathParser().parsePathString("M8,3H3V8 M16,3H21V8 M3,16V21H8 M21,16V21H16").toNodes(),
-        fill = null,
-        stroke = SolidColor(Color.Black),
-        strokeLineWidth = 2f,
-        strokeLineCap = StrokeCap.Round,
-    ).build()
 
 @Composable
 private fun PreviewMediaTile(modifier: Modifier, alternate: Boolean) {

@@ -4,6 +4,12 @@ import coil3.PlatformContext
 import crow.evilo.architecture.closeResources
 import crow.evilo.appearance.AppearanceSettingsStore
 import crow.evilo.feature.reader.ReaderSettingsStore
+import crow.evilo.feature.reader.ImageSettingsStore
+import crow.evilo.feature.reader.ReaderExperienceStore
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import crow.evilo.plugin.api.HOST_FILTER_CAPABILITY
+import crow.evilo.plugin.api.HOST_ACCESS_CAPABILITY
 import crow.evilo.search.SearchHistoryStore
 import crow.evilo.di.eviloCoreModule
 import crow.evilo.di.eviloUiModule
@@ -31,6 +37,9 @@ internal class AppEnvironment private constructor(
     val fontLoader: AppFontLoader,
     val appearance: AppearanceSettingsStore,
     val readerSettings: ReaderSettingsStore,
+    val imageSettings: ImageSettingsStore,
+    val readerExperience: ReaderExperienceStore,
+    val catalogDisplay: crow.evilo.feature.reader.CatalogDisplaySettingsStore,
     val searchHistory: SearchHistoryStore,
     private val connections: AppPluginController,
     private val images: EviloImages,
@@ -47,6 +56,9 @@ internal class AppEnvironment private constructor(
             { home.close() },
             { appearance.close() },
             { readerSettings.close() },
+            { imageSettings.close() },
+            { readerExperience.close() },
+            { catalogDisplay.close() },
             { searchHistory.close() },
             { fonts.close() },
             { fontLoader.close() },
@@ -74,12 +86,15 @@ internal class AppEnvironment private constructor(
             var fontLoader: AppFontLoader? = null
             var appearance: AppearanceSettingsStore? = null
             var readerSettings: ReaderSettingsStore? = null
+            var imageSettings: ImageSettingsStore? = null
+            var readerExperience: ReaderExperienceStore? = null
+            var catalogDisplay: crow.evilo.feature.reader.CatalogDisplaySettingsStore? = null
             var searchHistory: SearchHistoryStore? = null
             try {
                 currentCoroutineContext().ensureActive()
                 val backend = factory.create(scope).also { storage = it }
                 val host = HostDescriptor(GeneratedEviloConfiguration.APP_VERSION, GeneratedEviloConfiguration.APP_VERSION_CODE,
-                    capabilities = setOf(HOST_MEDIA_CAPABILITY, HOST_HTTP_CAPABILITY, HOST_STORAGE_CAPABILITY))
+                    capabilities = setOf(HOST_MEDIA_CAPABILITY, HOST_HTTP_CAPABILITY, HOST_STORAGE_CAPABILITY, HOST_FILTER_CAPABILITY, HOST_ACCESS_CAPABILITY))
                 val trustedKeys = WasmlineTrustedKeys { algorithm, keyId ->
                     if (algorithm == "Ed25519" && keyId == GeneratedEviloConfiguration.PLUGIN_KEY_ID)
                         GeneratedEviloConfiguration.PLUGIN_PUBLIC_KEY_HEX.hexToByteArray() else null
@@ -96,18 +111,27 @@ internal class AppEnvironment private constructor(
                 val fontStore = container.koin.get<crow.evilo.font.FontSettingsStore>().also { fonts = it }
                 val appearanceStore = container.koin.get<AppearanceSettingsStore>().also { appearance = it }
                 val readerStore = container.koin.get<ReaderSettingsStore>().also { readerSettings = it }
+                val imageStore = container.koin.get<ImageSettingsStore>().also { imageSettings = it }
+                val experienceStore = container.koin.get<ReaderExperienceStore>().also { readerExperience = it }
+                val catalogStore = container.koin.get<crow.evilo.feature.reader.CatalogDisplaySettingsStore>().also { catalogDisplay = it }
                 val historyStore = container.koin.get<SearchHistoryStore>().also { searchHistory = it }
                 historyStore.initialize()
                 appearanceStore.initialize()
                 readerStore.initialize()
+                imageStore.initialize()
+                experienceStore.initialize()
+                imageLoader.setMemoryBudget(imageStore.state.value.settings.memoryCacheMiB)
+                scope.launch { imageStore.state.collectLatest { imageLoader.setMemoryBudget(it.settings.memoryCacheMiB) } }
+                catalogStore.initialize()
                 fontStore.initialize()
+                fontStore.startCatalogSync()
                 container.koin.get<PluginCatalogRepository>().initialize()
                 currentCoroutineContext().ensureActive()
-                return AppEnvironment(container, homeStore, fontStore, loader, appearanceStore, readerStore, historyStore, controller, imageLoader, http, backend, lifetime)
+                return AppEnvironment(container, homeStore, fontStore, loader, appearanceStore, readerStore, imageStore, experienceStore, catalogStore, historyStore, controller, imageLoader, http, backend, lifetime)
             } catch (failure: Throwable) {
                 try {
                     closeResources(
-                        { home?.close() }, { appearance?.close() }, { readerSettings?.close() }, { searchHistory?.close() },
+                        { home?.close() }, { appearance?.close() }, { readerSettings?.close() }, { imageSettings?.close() }, { readerExperience?.close() }, { catalogDisplay?.close() }, { searchHistory?.close() },
                         { fonts?.close() }, { fontLoader?.close() },
                         { connections?.close() }, { images?.close() }, { transport?.close() },
                         { lifetime.cancelAndJoin() }, { storage?.close() }, { application?.close() },

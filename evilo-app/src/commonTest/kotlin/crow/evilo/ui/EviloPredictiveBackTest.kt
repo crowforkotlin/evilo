@@ -1,178 +1,133 @@
 package crow.evilo.ui
 
-import androidx.compose.runtime.MonotonicFrameClock
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertSame
-import kotlin.test.assertTrue
 
-/** Geometry and callback tests; mounted page rendering still requires platform validation. */
+/** Platform completion/cancellation tests; rendering is covered by the JVM scene sources. */
 class EviloPredictiveBackTest {
     @Test
-    fun gestureShrinksOpaquePageAndMirrorsTheHorizontalShift() {
-        val left = EviloPredictiveMotion.geometry(1f, 0f, false, 400f, 800f, 1f)
-        val right = EviloPredictiveMotion.geometry(1f, 0f, true, 400f, 800f, 1f)
-        assertEquals(0.94f, left.scale, 0.0001f)
-        assertEquals(24f, left.x, 0.0001f)
-        assertEquals(-24f, right.x, 0.0001f)
-        assertEquals(24f, left.radius)
-        assertEquals(1f, left.alpha)
-        assertEquals(0f, left.y)
-    }
-
-    @Test
-    fun commitContinuesInTheGestureDirectionWithoutInflatingThePage() {
-        val drag = EviloPredictiveMotion.geometry(0.6f, 100f, true, 400f, 800f, 1f)
-        val motion = EviloPredictiveMotion.geometry(0.6f, 100f, true, 400f, 800f, 1f, commit = 1f)
-        assertEquals(drag.scale, motion.scale)
-        assertEquals(-56f, motion.x, 0.0001f)
-        assertTrue(motion.x < drag.x)
-        assertEquals(0f, motion.y)
-        assertEquals(drag.radius, motion.radius)
-        assertEquals(0f, motion.alpha)
-    }
-
-    @Test
-    fun commitStartsExactlyAtTheDraggedGeometryAndMirrorsBothEdges() {
-        val drag = EviloPredictiveMotion.geometry(0.4f, 80f, false, 400f, 800f, 1f)
-        val start = EviloPredictiveMotion.geometry(0.4f, 80f, false, 400f, 800f, 1f, commit = 0f)
-        assertEquals(drag, start)
-        for (commit in listOf(0f, 0.25f, 0.5f, 1f)) {
-            val left = EviloPredictiveMotion.geometry(0.4f, 80f, false, 400f, 800f, 1f, commit)
-            val right = EviloPredictiveMotion.geometry(0.4f, 80f, true, 400f, 800f, 1f, commit)
-            assertEquals(left.x, -right.x)
-            assertEquals(left.scale, right.scale)
-            assertEquals(left.alpha, right.alpha)
-        }
-    }
-
-    @Test
-    fun zeroProgressRestoresThePageEvenAfterVerticalFingerMovement() {
-        val motion = EviloPredictiveMotion.geometry(0f, 400f, false, 400f, 800f, 1f)
-        assertEquals(EviloBackGeometry(1f, 0f, 0f, 0f, 1f), motion)
-    }
-
-    @Test
-    fun completedPreviewKeepsItsGeometryUntilNavigationHasBeenObserved() = runTest {
-        val state = EviloBackTransitionState("current") { it }
-        var returns = 0
-        var waited = false
-        withContext(TestFrameClock()) {
-            state.handle(flow { emit(EviloBackEvent(0.5f, 80f)) }, "current", "previous",
-                isCurrent = { true }, onBack = { returns++ }, awaitNavigation = {
-                    assertEquals(1, returns)
-                    assertTrue(state.previewing)
-                    assertEquals("current", state.outgoing)
-                    assertEquals(1f, state.commitFraction)
-                    waited = true
-                })
-        }
-        assertTrue(waited)
-        assertFalse(state.previewing)
-        assertEquals(0f, state.commitFraction)
-    }
-
-    @Test
-    fun sharedElementModeIsRetainedThroughCommitAndClearedAfterNavigation() = runTest {
+    fun holdingFullProgressLeavesThePageUntouchedUntilRelease() = runTest {
         val state = EviloBackTransitionState("details") { it }
         val captured = state.target("details")
+        val holding = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
         var returns = 0
-        withContext(TestFrameClock()) {
+        val gesture = launch {
             state.handle(flow {
-                emit(EviloBackEvent(0.3f))
-                assertTrue(state.seekSharedElements)
-                assertSame(captured, state.target("details"))
-                emit(EviloBackEvent(0.7f))
-            }, "details", "catalog", isCurrent = { true }, onBack = { returns++ },
-                awaitNavigation = {
-                    assertTrue(state.seekSharedElements)
-                    // SeekableTransitionState does not mutate until rememberTransition mounts it.
-                    // The JVM scene tests verify the actual composed transition destination.
-                    assertEquals(1f, state.commitFraction)
-                    assertSame(captured, state.target("catalog"))
-                }, sharedElements = true)
+                emit(EviloBackEvent(0.4f, 80f))
+                emit(EviloBackEvent(1f, 120f, fromRight = true))
+                holding.complete(Unit)
+                release.await()
+            }, "details", { true }, { returns++ })
         }
-        assertEquals(1, returns)
-        assertFalse(state.seekSharedElements)
-        assertFalse(state.previewing)
-    }
-
-    @Test
-    fun cancelledPreviewDoesNotCommitAndFullyRestoresGestureGeometry() = runTest {
-        val state = EviloBackTransitionState("current") { it }
-        var returns = 0
-        withContext(TestFrameClock()) {
-            assertFailsWith<CancellationException> {
-                state.handle(flow {
-                    emit(EviloBackEvent(0.7f, 120f))
-                    throw CancellationException("Gesture cancelled")
-                }, "current", "previous", isCurrent = { true }, onBack = { returns++ })
-            }
-        }
+        holding.await()
         assertEquals(0, returns)
-        assertFalse(state.previewing)
-        assertEquals(EviloBackEvent(0f), state.event)
-        assertEquals(0f, state.commitFraction)
-    }
-
-    @Test
-    fun completedGestureReturnsExactlyOnceAfterTheFlowCompletes() = runTest {
-        val state = EviloBackTransitionState("current") { it }
-        var returns = 0
-        val progress = flow<EviloBackEvent> {
-            assertEquals(0, returns)
-            assertEquals("current", state.transition.currentState.value)
-        }
-        state.handle(progress, "current", "previous", isCurrent = { true }, onBack = { returns++ })
+        assertSame(captured, state.transition.currentState)
+        assertSame(captured, state.transition.targetState)
+        assertEquals(0f, state.transition.fraction)
+        release.complete(Unit)
+        gesture.join()
         assertEquals(1, returns)
-        assertFalse(state.previewing)
+        // The handler itself never mutates the transition, even on completion.
+        assertSame(captured, state.transition.currentState)
+        assertSame(captured, state.transition.targetState)
     }
 
     @Test
-    fun cancelledGestureDoesNotCommitNavigation() = runTest {
-        val state = EviloBackTransitionState("current") { it }
+    fun collectorJobCancellationDoesNotChangeThePageOrDispatchBack() = runTest {
+        val state = EviloBackTransitionState("details") { it }
+        val captured = state.target("details")
+        val holding = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var returns = 0
+        val gesture = launch {
+            state.handle(flow { emit(EviloBackEvent(1f)); holding.complete(Unit); release.await() },
+                "details", { true }, { returns++ })
+        }
+        holding.await()
+        gesture.cancel()
+        gesture.join()
+        assertEquals(0, returns)
+        assertSame(captured, state.transition.currentState)
+        assertSame(captured, state.transition.targetState)
+        state.handle(emptyFlow(), "details", { true }, { returns++ })
+        assertEquals(1, returns)
+    }
+
+    @Test
+    fun cancelledFlowDoesNotDispatchBack() = runTest {
+        val state = EviloBackTransitionState("details") { it }
         var returns = 0
         assertFailsWith<CancellationException> {
-            state.handle(flow { throw CancellationException("Gesture cancelled") }, "current", "previous",
-                isCurrent = { true }, onBack = { returns++ })
+            state.handle(flow { emit(EviloBackEvent(0.7f)); throw CancellationException("Gesture cancelled") },
+                "details", { true }, { returns++ })
         }
         assertEquals(0, returns)
-        assertEquals("current", state.transition.currentState.value)
-        assertFalse(state.previewing)
+        assertEquals("details", state.transition.targetState.key)
     }
 
     @Test
-    fun replacedDestinationDoesNotPopTheNewPage() = runTest {
-        val state = EviloBackTransitionState("current") { it }
+    fun replacementDuringTheGestureCannotPopTheNewRoute() = runTest {
+        val state = EviloBackTransitionState("details") { it }
         var current = true
         var returns = 0
-        state.handle(flow { current = false }, "current", "previous", isCurrent = { current }, onBack = { returns++ })
+        state.handle(flow { emit(EviloBackEvent(0.4f)); current = false }, "details", { current }, { returns++ })
         assertEquals(0, returns)
-        assertFalse(state.previewing)
+        assertEquals("details", state.transition.currentState.key)
     }
 
     @Test
-    fun instantBackWithoutPreviewStillRunsTheSameAction() = runTest {
-        val state = EviloBackTransitionState("current") { it }
+    fun disabledStaleCallbackStillConsumesThePlatformFlow() = runTest {
+        val state = EviloBackTransitionState("details") { it }
+        var consumed = false
         var returns = 0
-        state.handle(emptyFlow(), "current", null, isCurrent = { true }, onBack = { returns++ })
-        assertEquals(1, returns)
+        state.handle(flow { emit(EviloBackEvent(1f)); consumed = true }, "details", { false }, { returns++ })
+        assertEquals(true, consumed)
+        assertEquals(0, returns)
     }
 
-    private class TestFrameClock : MonotonicFrameClock {
-        private var frameNanos = 0L
-        override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
-            delay(16)
-            frameNanos += 16_000_000L
-            return onFrame(frameNanos)
+    @Test
+    fun instantAndSystemCompletionDispatchTheSameActionOnce() = runTest {
+        val state = EviloBackTransitionState("details") { it }
+        var returns = 0
+        state.handle(emptyFlow(), "details", { true }, { returns++ })
+        state.handle(flow { emit(EviloBackEvent(0.3f)); emit(EviloBackEvent(1f)) }, "details", { true }, { returns++ })
+        assertEquals(2, returns)
+        assertEquals(0f, state.transition.fraction)
+    }
+
+    @Test
+    fun concurrentCompletedWaitersForOneRouteDispatchOnlyOnce() = runTest {
+        val state = EviloBackTransitionState("first") { it }
+        val navigation = CompletableDeferred<Unit>()
+        val waiting = CompletableDeferred<Unit>()
+        var current = "first"
+        var returns = 0
+        val first = launch {
+            state.handle(emptyFlow(), "first", { current == "first" }, { current = "second" },
+                awaitNavigation = { waiting.complete(Unit); navigation.await() })
         }
+        waiting.await()
+        val second = launch {
+            state.handle(emptyFlow(), "second", { current == "second" }, { returns++ })
+        }
+        val duplicate = launch {
+            state.handle(emptyFlow(), "second", { current == "second" }, { returns++ })
+        }
+        testScheduler.runCurrent()
+        assertEquals(0, returns)
+        navigation.complete(Unit)
+        first.join()
+        second.join()
+        duplicate.join()
+        assertEquals(1, returns)
     }
 }

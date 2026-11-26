@@ -11,14 +11,38 @@ class EviloPaletteTest {
     @Test
     fun dynamicHasDeterministicPortableTealFallback() {
         for (dark in listOf(false, true)) {
-            assertEquals(eviloColorScheme(dark), eviloColorScheme(dark, AppearanceSettings(preset = ThemePreset.DYNAMIC)))
+            assertEquals(eviloColorScheme(dark, AppearanceSettings(preset = ThemePreset.TEAL)),
+                eviloColorScheme(dark, AppearanceSettings(preset = ThemePreset.DYNAMIC)))
         }
     }
 
     @Test
-    fun presetsAndExtremeCustomSeedsKeepReadableLabelsAndStableNeutralRoles() {
+    fun defaultSchemeIsAchromaticApartFromSemanticErrors() {
+        assertEquals(ThemePreset.MONOCHROME, AppearanceSettings().preset)
         for (dark in listOf(false, true)) {
-            val base = eviloColorScheme(dark)
+            val scheme = eviloColorScheme(dark)
+            for (color in listOf(scheme.primary, scheme.secondary, scheme.tertiary, scheme.surface,
+                scheme.background, scheme.surfaceContainer, scheme.onSurface)) {
+                assertEquals(color.red, color.green)
+                assertEquals(color.green, color.blue)
+            }
+        }
+    }
+
+    @Test
+    fun historicalBlackAndWhiteUseTheSingleDefaultPalette() {
+        for (dark in listOf(false, true)) {
+            val default = eviloColorScheme(dark)
+            assertEquals(default, eviloColorScheme(dark, AppearanceSettings(preset = ThemePreset.BLACK)))
+            assertEquals(default, eviloColorScheme(dark, AppearanceSettings(preset = ThemePreset.WHITE)))
+        }
+        assertEquals(androidx.compose.ui.graphics.Color.White, eviloColorScheme(false).surface)
+    }
+
+    @Test
+    fun presetsAndExtremeCustomSeedsKeepReadableLabelsAndStableErrorRoles() {
+        for (dark in listOf(false, true)) {
+            val base = eviloColorScheme(dark, AppearanceSettings(preset = ThemePreset.TEAL))
             val settings = ThemePreset.entries.filter { it != ThemePreset.CUSTOM }.map { AppearanceSettings(preset = it) } +
                 listOf(CustomThemeColors(0, 0xFFFFFF, 0xFFFF00), CustomThemeColors(0xFFFFFF, 0, 0x0000FF))
                     .map { AppearanceSettings(preset = ThemePreset.CUSTOM, customColors = it) }
@@ -39,8 +63,14 @@ class EviloPaletteTest {
                         }
                     }
                 }
-                assertEquals(base.surface, scheme.surface)
-                assertEquals(base.background, scheme.background)
+                if (setting.preset in setOf(ThemePreset.TEAL, ThemePreset.DYNAMIC, ThemePreset.CUSTOM)) {
+                    assertEquals(base.surface, scheme.surface)
+                    assertEquals(base.background, scheme.background)
+                }
+                for (surface in listOf(scheme.background, scheme.surface, scheme.surfaceContainerLowest,
+                    scheme.surfaceContainerLow, scheme.surfaceContainer, scheme.surfaceContainerHigh, scheme.surfaceContainerHighest)) {
+                    assertTrue(themeContrast(surface, scheme.onSurface) >= 4.5, "$dark/${setting.preset}: text on surface")
+                }
                 assertEquals(base.error, scheme.error)
             }
         }

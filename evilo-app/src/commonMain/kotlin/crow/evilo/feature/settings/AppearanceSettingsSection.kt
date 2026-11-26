@@ -32,7 +32,6 @@ import crow.evilo.appearance.ThemePreset
 import crow.evilo.ui.EviloSettingsGroup
 import crow.evilo.ui.EviloSpacing
 import crow.evilo.ui.LocalEviloThemeReveal
-import crow.evilo.ui.LocalEviloFullscreenOverlay
 import crow.evilo.ui.LocalEviloPageActive
 import crow.evilo.ui.platformSupportsDynamicColors
 import org.jetbrains.compose.resources.stringResource
@@ -43,13 +42,15 @@ internal fun AppearanceSettingsSection() {
     val store = koinInject<AppearanceSettingsStore>()
     val state by store.state.collectAsState()
     val reveal = LocalEviloThemeReveal.current
-    val fullscreenOverlay = LocalEviloFullscreenOverlay.current
-    val enabled = state.initialized && !state.saving && !reveal.running && LocalEviloPageActive.current
+    var sheetPreset by remember { mutableStateOf<ThemePreset?>(null) }
+    val pageActive = LocalEviloPageActive.current
+    val enabled = state.initialized && !state.saving && !reveal.running && pageActive && sheetPreset == null
     val custom = state.settings.customColors
     var primary by rememberSaveable(custom.primary) { mutableStateOf(custom.primary) }
     var secondary by rememberSaveable(custom.secondary) { mutableStateOf(custom.secondary) }
     var tertiary by rememberSaveable(custom.tertiary) { mutableStateOf(custom.tertiary) }
     val draft = CustomThemeColors(primary, secondary, tertiary)
+    if (pageActive) sheetPreset?.let { preset -> AppearanceThemeSheet(store, preset) { sheetPreset = null } }
     Column(verticalArrangement = Arrangement.spacedBy(EviloSpacing.Large)) {
         state.error?.let { error ->
             Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -73,18 +74,7 @@ internal fun AppearanceSettingsSection() {
                         store.dispatch(AppearanceSettingsIntent.SelectPreset(preset))
                     }
                 },
-                onFullscreen = { previewedPreset ->
-                    if (enabled) fullscreenOverlay.show("appearance-theme-presets") { dismiss ->
-                        AppearanceThemeGrid(store, previewedPreset, dismiss)
-                    }
-                },
-            )
-            if (state.settings.preset == ThemePreset.DYNAMIC) Text(
-                stringResource(if (platformSupportsDynamicColors()) Res.string.appearance_dynamic_description
-                    else Res.string.appearance_dynamic_fallback),
-                Modifier.padding(start = EviloSpacing.Large, end = EviloSpacing.Large, bottom = EviloSpacing.Large),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                onViewAll = { previewedPreset -> if (enabled) sheetPreset = previewedPreset },
             )
         }
         AppearanceSettingsGroup("appearance.custom_colors", stringResource(Res.string.appearance_custom_colors)) {
@@ -144,6 +134,14 @@ private fun AppearanceModeChoices(mode: ThemeMode, enabled: Boolean, onSelect: (
     }
 }
 
+internal fun availableThemePresets(): List<ThemePreset> = buildList {
+    add(ThemePreset.MONOCHROME)
+    addAll(ThemePreset.entries.filter {
+        it !in setOf(ThemePreset.MONOCHROME, ThemePreset.BLACK, ThemePreset.WHITE) &&
+            (it != ThemePreset.DYNAMIC || platformSupportsDynamicColors())
+    })
+}
+
 @Composable
 internal fun presetTitle(preset: ThemePreset): String = stringResource(when (preset) {
     ThemePreset.TEAL -> Res.string.appearance_preset_teal
@@ -153,4 +151,14 @@ internal fun presetTitle(preset: ThemePreset): String = stringResource(when (pre
     ThemePreset.MONOCHROME -> Res.string.appearance_preset_monochrome
     ThemePreset.DYNAMIC -> Res.string.appearance_preset_dynamic
     ThemePreset.CUSTOM -> Res.string.appearance_preset_custom
+    ThemePreset.BLACK -> Res.string.appearance_preset_black
+    ThemePreset.WHITE -> Res.string.appearance_preset_white
+    ThemePreset.OCEAN -> Res.string.appearance_preset_ocean
+    ThemePreset.ROSE -> Res.string.appearance_preset_rose
+    ThemePreset.SUNSET -> Res.string.appearance_preset_sunset
+    ThemePreset.FOREST -> Res.string.appearance_preset_forest
+    ThemePreset.AMBER -> Res.string.appearance_preset_amber
+    ThemePreset.ARCTIC -> Res.string.appearance_preset_arctic
+    ThemePreset.PLUM -> Res.string.appearance_preset_plum
+    ThemePreset.SAND -> Res.string.appearance_preset_sand
 })

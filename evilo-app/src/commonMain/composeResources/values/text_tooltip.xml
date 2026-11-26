@@ -1,0 +1,4 @@
+<resources>
+    <string name="text_tooltip_show_full">Show full text</string>
+    <string name="text_tooltip_dismiss">Close full text</string>
+</resources>

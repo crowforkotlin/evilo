@@ -50,7 +50,7 @@ import org.jetbrains.compose.resources.stringResource
 
 @Composable
 internal fun SourceCatalogScreen(state: PluginHomeState, id: String, images: EviloImages, dispatch: (PluginHomeIntent) -> Unit) {
-    EviloContentTransition(state, Modifier.fillMaxSize(), contentKey = { it.catalog.selectedKind to (it.sourceFilters[id] ?: CatalogFilter.ALL) },
+    EviloContentTransition(state, Modifier.fillMaxSize(), contentKey = { it.displayedKind to (it.sourceFilters[id] ?: CatalogFilter.ALL) },
         label = "source-catalog-filter") { displayed -> SourceCatalogContent(displayed, id, images, dispatch) }
 }
 
@@ -71,7 +71,7 @@ private fun SourceCatalogContent(state: PluginHomeState, id: String, images: Evi
     }
     val showPullProgress = pullRefreshing && checking && error == null
     // Computed per input change, not per recomposition: the transition animates this screen.
-    val projection = remember(state.entries, state.catalog, state.sourceFilters[id], state.sourceQueries[id], id) {
+    val projection = remember(state.entries, state.catalog, state.displayedKind, state.sourceFilters[id], state.sourceQueries[id], id) {
         projectSourceCatalog(state, id)
     }
     val presentation = sourceCatalogPresentation(projection.entries.isNotEmpty(), check, snapshot,
@@ -123,10 +123,6 @@ private fun SourceCatalogContent(state: PluginHomeState, id: String, images: Evi
                             Text(stringResource(Res.string.home_hidden_nsfw, projection.hiddenNsfw), style = MaterialTheme.typography.bodySmall)
                             TextButton(onClick = { dispatch(PluginHomeIntent.ShowSettings(SettingsSection.BROWSE)) }) { Text(stringResource(Res.string.settings_browse)) }
                         }
-                        if (presentation == SourceCatalogPresentation.CONTENT || presentation == SourceCatalogPresentation.EMPTY) {
-                            Text(stringResource(Res.string.home_result_count, projection.entries.size), style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
                     }
                 }
                 val visiblePresentation = if (checking && projection.entries.isEmpty() && error == null)
@@ -156,7 +152,7 @@ private fun SourceCatalogContent(state: PluginHomeState, id: String, images: Evi
                     SourceCatalogPresentation.CONTENT -> Unit
                 }
                 items(projection.entries, key = { it.key }) { entry ->
-                    PluginRow(entry, images, enabled = !state.changing, compact = false,
+                    PluginRow(entry, images, enabled = !state.changing && !state.selectingKind, compact = false,
                         nsfw = entry.plugin.nsfw || state.catalog.isPluginNsfw(entry.plugin.id),
                         modifier = Modifier.animateItem(fadeInSpec = EviloMotion.componentSpec(),
                             placementSpec = EviloMotion.spatialSpec(), fadeOutSpec = EviloMotion.exitSpec()),

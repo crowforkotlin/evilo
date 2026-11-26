@@ -24,7 +24,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearProgressIndicator
@@ -32,14 +31,15 @@ import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 internal object EviloMotion {
     const val PageDurationMillis = 460
+    val PageSlideDistance = 20.dp
     const val ComponentDurationMillis = 220
     const val ExitDurationMillis = 180
     const val SlowDurationMillis = 560
@@ -94,35 +95,15 @@ internal fun eviloPageZIndex(depth: Int): Float = depth.toFloat()
 /** The caller supplies the hold transition from AnimatedContent's public scope API. */
 internal fun eviloOrdinaryPageTransform(style: PageTransitionStyle, change: Int, targetDepth: Int,
     distance: Int, layoutDirection: Int, holdExit: ExitTransition = ExitTransition.None): ContentTransform {
-    val slide = style != PageTransitionStyle.FADE
-    val fade = style != PageTransitionStyle.SLIDE
-    val enter = when {
-        change == 0 -> fadeIn(EviloMotion.spatialSpec())
-        change > 0 -> {
-            val movement = if (slide) slideInHorizontally(EviloMotion.spatialSpec()) { layoutDirection * distance }
-                else EnterTransition.None
-            movement + (if (fade) fadeIn(EviloMotion.spatialSpec(), initialAlpha = if (slide) 0.92f else 0f)
-                else EnterTransition.None)
-        }
-        change < 0 && slide -> slideInHorizontally(EviloMotion.spatialSpec()) { -layoutDirection * distance / 4 }
-        change < 0 && fade -> fadeIn(EviloMotion.spatialSpec())
-        else -> EnterTransition.None
-    }
-    val exit = when {
-        change == 0 -> fadeOut(EviloMotion.spatialSpec())
-        change > 0 -> {
-            val movement = if (slide) slideOutHorizontally(EviloMotion.spatialSpec()) { -layoutDirection * distance / 4 }
-                else ExitTransition.None
-            movement + (if (fade) fadeOut(EviloMotion.spatialSpec()) else ExitTransition.None)
-        }
-        change < 0 -> {
-            val movement = if (slide) slideOutHorizontally(EviloMotion.spatialSpec()) { layoutDirection * distance }
-                else ExitTransition.None
-            movement + (if (fade) fadeOut(EviloMotion.spatialSpec()) else ExitTransition.None)
-        }
-        fade -> fadeOut(EviloMotion.spatialSpec())
-        else -> ExitTransition.None
-    }
+    // Retain the argument for stored-choice/source compatibility; navigation is fixed.
+    val slide = change != 0
+    val fade = true
+    val direction = change.coerceIn(-1, 1) * layoutDirection
+    // Forward and Back use equal opposite offsets, exactly like the home tabs.
+    val enter = (if (slide) slideInHorizontally(EviloMotion.spatialSpec()) { direction * distance }
+        else EnterTransition.None) + (if (fade) fadeIn(EviloMotion.spatialSpec()) else EnterTransition.None)
+    val exit = (if (slide) slideOutHorizontally(EviloMotion.spatialSpec()) { -direction * distance }
+        else ExitTransition.None) + (if (fade) fadeOut(EviloMotion.spatialSpec()) else ExitTransition.None)
     return ContentTransform(enter, exit + holdExit,
         targetContentZIndex = eviloPageZIndex(targetDepth), sizeTransform = null)
 }
@@ -138,43 +119,31 @@ internal fun <T> EviloPageTransition(
     content: @Composable (T) -> Unit,
 ) {
     val parentActive = LocalEviloPageActive.current
-    val style = LocalEviloPageTransitionStyle.current
-    val distance = with(LocalDensity.current) { 32.dp.roundToPx() }
+    val style = PageTransitionStyle.SLIDE_FADE
+    val distance = with(LocalDensity.current) { EviloMotion.PageSlideDistance.roundToPx() }
     val layoutDirection = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
     val payloads = remember { EviloTransitionPayloadCache(targetState, contentKey) }
     val target = backState?.target(targetState) ?: payloads.target(targetState)
     val localState = remember { SeekableTransitionState(target) }
     val transitionState = backState?.transition ?: localState
-    val previewing = backState?.previewing == true
+    val latestTargetState = rememberUpdatedState(targetState)
     val transition = rememberTransition(transitionState, label)
-    val ordinaryRunning = !previewing && transition.isRunning
-    SideEffect { backState?.mounted(ordinaryRunning) }
-    LaunchedEffect(target, previewing) {
-        if (!previewing) {
-            // A committed preview already owns this exact idle holder. Do nothing.
-            // Matching only the route key and snapping would erase an interrupted
-            // return/reversal while another target is still mounted.
-            if (transitionState.currentState !== target || transitionState.targetState !== target)
-                transitionState.animateTo(target)
-        }
+    SideEffect { backState?.mounted(transition.isRunning) }
+    DisposableEffect(backState) { onDispose { backState?.unmounted() } }
+    LaunchedEffect(target) {
+        // This is the only page-animation owner, for forward and every Back input.
+        val ordinaryTarget = backState?.target(latestTargetState.value) ?: payloads.target(latestTargetState.value)
+        if (transitionState.currentState !== ordinaryTarget || transitionState.targetState !== ordinaryTarget)
+            transitionState.animateTo(ordinaryTarget)
     }
     transition.AnimatedContent(
         modifier = modifier.fillMaxSize().clipToBounds(),
         contentKey = { it.key },
         transitionSpec = {
             val targetDepth = depth(this.targetState.value)
-            val change = targetDepth.compareTo(depth(initialState.value))
+            val change = targetDepth.compareTo(depth(initialState.value)).takeIf { it != 0 } ?: 1
             val zIndex = eviloPageZIndex(targetDepth)
             val transform = when {
-                // A near-opaque enter keeps a seekable timeline without moving the destination.
-                // The graphics layer below owns the outgoing page's gesture motion.
-                previewing && backState?.seekSharedElements == true ->
-                    (fadeIn(EviloMotion.spatialSpec()) togetherWith
-                        (fadeOut(EviloMotion.spatialSpec()) + ExitTransition.KeepUntilTransitionsFinished))
-                        .apply { targetContentZIndex = zIndex }
-                previewing -> (fadeIn(tween(EviloPredictiveMotion.CommitMillis), initialAlpha = 0.9999f) togetherWith
-                    ExitTransition.KeepUntilTransitionsFinished)
-                    .apply { targetContentZIndex = zIndex }
                 initialState.key == this.targetState.key -> ContentTransform(EnterTransition.None, ExitTransition.None,
                     targetContentZIndex = zIndex, sizeTransform = null)
                 else -> eviloOrdinaryPageTransform(style, change, targetDepth, distance, layoutDirection,
@@ -184,32 +153,12 @@ internal fun <T> EviloPageTransition(
         },
     ) { payload ->
         val displayed = payload.value
-        val active = parentActive && !previewing && contentKey(displayed) == contentKey(targetState)
+        val active = parentActive && contentKey(displayed) == contentKey(targetState)
         CompositionLocalProvider(LocalEviloPageActive provides active, LocalEviloAnimatedVisibilityScope provides this) {
-            val density = LocalDensity.current.density
-            val surface = MaterialTheme.colorScheme.background
-            val moving = previewing && backState?.seekSharedElements != true &&
-                backState?.outgoing?.let(contentKey) == contentKey(displayed)
-            Box(Modifier.fillMaxSize().graphicsLayer {
-                if (moving && backState != null) {
-                    val motion = EviloPredictiveMotion.geometry(backState.event.progress, backState.event.touchY - backState.startY,
-                        backState.event.fromRight, size.width, size.height, density, backState.commitFraction, style)
-                    scaleX = motion.scale
-                    scaleY = motion.scale
-                    translationX = motion.x
-                    translationY = motion.y
-                    alpha = motion.alpha
-                    shape = RoundedCornerShape((motion.radius / density).dp)
-                    clip = true
-                } else {
-                    scaleX = 1f
-                    scaleY = 1f
-                    translationX = 0f
-                    translationY = 0f
-                    alpha = 1f
-                    clip = false
-                }
-            }.background(surface).eviloTransitionInput(active), contentAlignment = Alignment.TopCenter) { content(displayed) }
+            // Back uses this ordinary slide/fade including the complete app bar;
+            // shared-cover matching remains owned by the enclosing shared layout.
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).eviloTransitionInput(active),
+                contentAlignment = Alignment.TopCenter) { content(displayed) }
         }
     }
 }
@@ -224,7 +173,8 @@ internal fun <T> EviloContentTransition(
     content: @Composable (T) -> Unit,
 ) {
     val parentActive = LocalEviloPageActive.current
-    val distance = with(LocalDensity.current) { 20.dp.roundToPx() }
+    val style = PageTransitionStyle.SLIDE_FADE
+    val distance = with(LocalDensity.current) { EviloMotion.PageSlideDistance.roundToPx() }
     val layoutDirection = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
     val payloads = remember { EviloTransitionPayloadCache(targetState, contentKey) }
     AnimatedContent(
@@ -238,11 +188,8 @@ internal fun <T> EviloContentTransition(
                 initialState.key == this.targetState.key -> EnterTransition.None togetherWith ExitTransition.None
                 slideDirection == 0 -> fadeIn(EviloMotion.componentSpec()) togetherWith
                     (fadeOut(EviloMotion.componentSpec()) + ExitTransition.KeepUntilTransitionsFinished)
-                else -> (fadeIn(EviloMotion.spatialSpec()) +
-                    slideInHorizontally(EviloMotion.spatialSpec()) { slideDirection * distance }) togetherWith
-                    (fadeOut(EviloMotion.spatialSpec()) +
-                        slideOutHorizontally(EviloMotion.spatialSpec()) { -slideDirection * distance } +
-                        ExitTransition.KeepUntilTransitionsFinished)
+                else -> eviloOrdinaryPageTransform(style, slideDirection, 0, distance, 1,
+                    holdExit = ExitTransition.KeepUntilTransitionsFinished)
             }
             transform.using(null)
         },

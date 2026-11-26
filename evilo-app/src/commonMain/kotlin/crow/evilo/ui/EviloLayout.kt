@@ -37,10 +37,16 @@ object EviloLayout {
     val MediaCardMinWidth = 152.dp
     val VideoCardMinWidth = 192.dp
     val DetailCoverWidth = 104.dp
+    val CatalogListCoverWidth = 84.dp
+    val CatalogListVideoCoverWidth = 112.dp
+    val CatalogCoverTitleGap = 4.dp
+    val CatalogTitleAuthorGap = 4.dp
+    val CatalogGridGap = 8.dp
     val AvatarSize = 48.dp
     val IconSize = 24.dp
     val InlineIconSize = 18.dp
     val RowIndicatorSize = 32.dp
+    val CoverIndicatorSize = 24.dp
     val MinimumTouchTarget = 48.dp
     val BorderWidth = 1.dp
     val RailWidth = 96.dp

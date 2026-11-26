@@ -1,0 +1,81 @@
+package crow.evilo.feature.reader
+
+import crow.evilo.model.MediaId
+import crow.evilo.model.MediaItem
+import crow.evilo.model.MediaKind
+import crow.evilo.plugin.api.PluginConfiguration
+import crow.evilo.plugin.api.PluginFilterControl
+import crow.evilo.plugin.api.PluginFilterField
+import crow.evilo.plugin.api.PluginFilterGroup
+import crow.evilo.plugin.api.PluginFilterOption
+import crow.evilo.plugin.api.PluginFilterDependency
+import crow.evilo.plugin.api.resolvePluginFilters
+import crow.evilo.plugin.api.PluginFilterScope
+import crow.evilo.plugin.api.PluginFilterValue
+import crow.evilo.plugin.api.PluginLabel
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class PluginLocalProjectionTest {
+    @Test fun unboundLocalControlsDoNotGuessTitleOrTags() {
+        val item = work("title", tags = listOf("selected"))
+        val config = config(PluginFilterField("edition", PluginLabel("Edition"), scope = PluginFilterScope.LOCAL,
+            control = PluginFilterControl.CHOICE, options = listOf(PluginFilterOption("selected", PluginLabel("Selected")))))
+        assertEquals(listOf(item), pluginLocalProjection(listOf(item), config,
+            mapOf("edition" to PluginFilterValue(choiceIds = listOf("selected")))))
+    }
+
+    @Test fun choicesMatchOnlyTheExplicitMetadataBinding() {
+        val matches = work("a", metadata = mapOf("provider.edition" to "selected"))
+        val tagsOnly = work("b", tags = listOf("selected"))
+        val config = config(PluginFilterField("edition", PluginLabel("Edition"), scope = PluginFilterScope.LOCAL,
+            control = PluginFilterControl.CHOICE, localMetadataKey = "provider.edition",
+            options = listOf(PluginFilterOption("selected", PluginLabel("Selected")))))
+        assertEquals(listOf(matches), pluginLocalProjection(listOf(matches, tagsOnly), config,
+            mapOf("edition" to PluginFilterValue(choiceIds = listOf("selected")))))
+    }
+
+    @Test fun falseToggleIsAnExplicitValueNotAnUnsetFilter() {
+        val falseItem = work("a", metadata = mapOf("provider.complete" to "false"))
+        val trueItem = work("b", metadata = mapOf("provider.complete" to "true"))
+        val config = config(PluginFilterField("complete", PluginLabel("Complete"), scope = PluginFilterScope.LOCAL,
+            control = PluginFilterControl.TOGGLE, localMetadataKey = "provider.complete"))
+        assertEquals(listOf(falseItem), pluginLocalProjection(listOf(falseItem, trueItem), config,
+            mapOf("complete" to PluginFilterValue(toggle = false))))
+    }
+
+    @Test fun disabledInvalidDraftDoesNotEnableItsGrandchildOrBlockApply() {
+        val configuration = PluginConfiguration(groups = listOf(PluginFilterGroup("query", PluginLabel("Query"), listOf(
+            PluginFilterField("parent", PluginLabel("Parent"), control = PluginFilterControl.TOGGLE,
+                defaultValue = PluginFilterValue(toggle = false)),
+            PluginFilterField("child", PluginLabel("Child"), control = PluginFilterControl.TEXT, required = true,
+                defaultValue = PluginFilterValue(text = "valid"),
+                dependencies = listOf(PluginFilterDependency("parent", PluginFilterValue(toggle = true)))),
+            PluginFilterField("grandchild", PluginLabel("Grandchild"), control = PluginFilterControl.TOGGLE,
+                dependencies = listOf(PluginFilterDependency("child", PluginFilterValue(text = "valid"))))
+        ))))
+        val draft = pluginFilterDraftValues(configuration, mapOf("child" to PluginFilterValue(text = ""),
+            "grandchild" to PluginFilterValue(toggle = true)))
+        val effective = pluginFilterActiveDraft(configuration, draft)
+        assertEquals(mapOf("parent" to PluginFilterValue(toggle = false)), effective)
+        assertEquals(effective, resolvePluginFilters(configuration, effective))
+    }
+
+    @Test fun sourceOnlyResetKeepsHiddenLocalValuesAndRestoresProviderDefaults() {
+        val configuration = config(PluginFilterField("provider", PluginLabel("Provider"),
+            control = PluginFilterControl.TEXT, defaultValue = PluginFilterValue(text = "default"))).let { provider ->
+            provider.copy(groups = provider.groups + PluginFilterGroup("local", PluginLabel("Local"), listOf(
+                PluginFilterField("edition", PluginLabel("Edition"), scope = PluginFilterScope.LOCAL,
+                    control = PluginFilterControl.TEXT, localMetadataKey = "provider.edition"))))
+        }
+        val local = PluginFilterValue(text = "retained edition")
+        assertEquals(mapOf("provider" to PluginFilterValue(text = "default"), "edition" to local),
+            pluginProviderFilterReset(configuration, mapOf("provider" to PluginFilterValue(text = "changed"), "edition" to local)))
+    }
+
+    private fun config(field: PluginFilterField) = PluginConfiguration(groups = listOf(
+        PluginFilterGroup("local", PluginLabel("Local"), listOf(field))))
+
+    private fun work(id: String, tags: List<String> = emptyList(), metadata: Map<String, String> = emptyMap()) =
+        MediaItem(MediaId("provider", MediaKind.MANGA, id), id, "https://provider.invalid/work", tags = tags, extensions = metadata)
+}

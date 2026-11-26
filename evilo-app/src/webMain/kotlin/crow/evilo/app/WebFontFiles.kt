@@ -12,9 +12,12 @@ import okio.BufferedSource
 /** Raw font bytes in OPFS, not settings or localStorage. Connections close even on quota/write failures. */
 internal class WebFontFiles : FontFiles {
     override suspend fun read(font: EviloFont): ByteArray? {
-        val connection = storage(font).createConnection()
-        try { return connection.readScope { readData().takeIf { it.isNotEmpty() } } }
-        finally { connection.close() }
+        suspend fun readStorage(legacy: Boolean): ByteArray? {
+            val connection = storage(font, legacy).createConnection()
+            try { return connection.readScope { readData().takeIf { it.isNotEmpty() } } }
+            finally { connection.close() }
+        }
+        return readStorage(false) ?: readStorage(true)
     }
     override suspend fun write(font: EviloFont, bytes: ByteArray) {
         check(bytes.size.toLong() == font.size) { "Invalid font file size." }
@@ -22,9 +25,10 @@ internal class WebFontFiles : FontFiles {
         try { connection.writeScope { writeData(bytes) } }
         finally { connection.close() }
     }
-    private fun storage(font: EviloFont): WebOpfsStorage<ByteArray> {
-        require(FontCatalog.find(font.id) == font && !font.isSystem) { "Unknown font file." }
-        return WebOpfsStorage(FontBytesSerializer, "evilo.font.${font.id}.ttf")
+    private fun storage(font: EviloFont, legacy: Boolean = false): WebOpfsStorage<ByteArray> {
+        require(FontCatalog.validStoredFont(font)) { "Invalid font revision." }
+        val revision = if (legacy) font.id else "${font.id}-${font.sha256}"
+        return WebOpfsStorage(FontBytesSerializer, "evilo.font.$revision.ttf")
     }
 }
 

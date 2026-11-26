@@ -22,21 +22,16 @@ internal fun PluginMoreScreen(state: PluginHomeState, dispatch: (PluginHomeInten
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(EviloLayout.PagePadding),
         verticalArrangement = Arrangement.spacedBy(EviloSpacing.Medium)) {
         item { MoreEntry(onClick = { dispatch(PluginHomeIntent.ShowSettings()) }) {
-            EviloSettingContent(EviloIcons.Settings, stringResource(Res.string.settings_title), stringResource(Res.string.settings_description)) {
+            EviloSettingContent(EviloIcons.Settings, stringResource(Res.string.settings_title), stringResource(Res.string.settings_description), descriptionMaxLines = 1) {
                 Icon(EviloIcons.ChevronRight, null)
             }
         } }
         item { MoreEntry(onClick = { dispatch(PluginHomeIntent.ShowSources) }) {
             EviloSettingContent(EviloIcons.Link, stringResource(Res.string.home_manage_sources),
-                stringResource(Res.string.more_source_count, state.catalog.subscriptions.count { it.enabled })) { Icon(EviloIcons.ChevronRight, null) }
-        } }
-        item { MoreEntry(onClick = { dispatch(PluginHomeIntent.ShowSafety) }) {
-            EviloSettingContent(EviloIcons.Shield, stringResource(Res.string.more_safety), stringResource(Res.string.more_safety_description)) {
-                Icon(EviloIcons.ChevronRight, null)
-            }
+                stringResource(Res.string.settings_experience_sources_count, state.catalog.subscriptions.count { it.enabled }), descriptionMaxLines = 1) { Icon(EviloIcons.ChevronRight, null) }
         } }
         item { MoreEntry(onClick = { dispatch(PluginHomeIntent.ShowAbout) }) {
-            EviloSettingContent(EviloIcons.Info, stringResource(Res.string.settings_about), stringResource(Res.string.settings_license_description)) {
+            EviloSettingContent(EviloIcons.Info, stringResource(Res.string.settings_experience_about), stringResource(Res.string.settings_experience_about_summary), descriptionMaxLines = 1) {
                 Icon(EviloIcons.ChevronRight, null)
             }
         } }

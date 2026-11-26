@@ -35,6 +35,7 @@ class PluginHomeStore(
     private val scope = CoroutineScope(parentScope.coroutineContext + lifetime)
     private val operations = LatestOperation(scope)
     private val refreshes = LatestOperation(scope)
+    private val kindSelections = LatestOperation(scope)
     private val mutableState = MutableStateFlow(PluginHomeState())
     override val state = mutableState.asStateFlow()
     private var closed = false
@@ -68,7 +69,18 @@ class PluginHomeStore(
                     while (true) {
                         val input = state.value
                         val result = withContext(Dispatchers.Default) {
-                            MediaKind.entries.associateWith { kind ->
+                            if (input.catalog.hasSamePresentationInputs(catalog, includeKind = false) &&
+                                input.query.isBlank() && input.browseByKind.keys.containsAll(MediaKind.entries)) {
+                                // A type-only commit changes release blocking, not row membership,
+                                // duplicate conflicts, ordering, or counts. Replace entry references.
+                                input.browseByKind.mapValues { (_, projection) ->
+                                    projection.copy(groups = projection.groups.map { group ->
+                                        group.copy(items = group.items.map { row ->
+                                            row.copy(entry = entries[row.entry.key] ?: row.entry)
+                                        })
+                                    })
+                                }
+                            } else MediaKind.entries.associateWith { kind ->
                                 projectBrowse(catalog, entries, kind, input.query,
                                     input.browseSourceId?.takeIf { id -> catalog.subscriptions.any { it.id == id } }, input.searchLabels)
                             }
@@ -88,7 +100,10 @@ class PluginHomeStore(
                 if (completed != null) observedInstallation = completed.serial
                 update(preparedBrowse = prepared) { current ->
                     val invalidPage = current.pages.indexOfFirst { !validPage(it, catalog, entries) }
+                    val kindObserved = current.pendingKind == catalog.selectedKind
                     current.copy(catalog = catalog, connection = connection, entries = entries,
+                        pendingKind = current.pendingKind.takeUnless { kindObserved },
+                        selectingKind = current.selectingKind && !kindObserved,
                         pages = if (invalidPage < 0) current.pages else current.pages.take(invalidPage),
                         overlay = current.overlay?.takeIf { validOverlay(it, catalog, entries) },
                         browseSourceId = current.browseSourceId?.takeIf { id -> catalog.subscriptions.any { it.id == id } },
@@ -130,8 +145,18 @@ class PluginHomeStore(
             is PluginHomeIntent.ShowSourceCatalog -> if (hasSource(intent.id)) push(HomePage.SourceCatalog(intent.id))
             is PluginHomeIntent.ShowSourceSettings -> if (hasSource(intent.id)) push(HomePage.SourceSettings(intent.id))
             is PluginHomeIntent.ShowSettings -> push(HomePage.Settings(intent.section))
-            is PluginHomeIntent.NavigateSettingsSearch -> push(HomePage.Settings(intent.section),
-                SettingsSearchTarget(intent.section, intent.itemId, intent.query))
+            PluginHomeIntent.ShowSettingsSearch -> push(HomePage.SettingsSearch)
+            is PluginHomeIntent.SearchSettings -> if (state.value.page == HomePage.SettingsSearch) {
+                update { it.copy(settingsSearchQuery = intent.query.take(crow.evilo.search.SearchHistoryLimits.QUERY_LENGTH)) }
+            }
+            is PluginHomeIntent.SubmitSettingsSearch -> if (state.value.page == HomePage.SettingsSearch) {
+                val query = intent.query.trim().take(crow.evilo.search.SearchHistoryLimits.QUERY_LENGTH)
+                update { it.copy(settingsSearchQuery = query, settingsSearchSubmittedQuery = query) }
+            }
+            PluginHomeIntent.ShowLibraries -> push(HomePage.Libraries)
+            is PluginHomeIntent.NavigateSettingsSearch -> if (state.value.page == HomePage.SettingsSearch) {
+                push(intent.destination, SettingsSearchTarget(intent.section, intent.itemId, intent.query, intent.destination))
+            }
             PluginHomeIntent.ShowInstalled -> push(HomePage.InstalledPlugins)
             PluginHomeIntent.ShowSafety -> push(HomePage.Safety)
             PluginHomeIntent.ShowAbout -> push(HomePage.About)
@@ -139,25 +164,7 @@ class PluginHomeStore(
             PluginHomeIntent.Refresh -> refresh(null)
             PluginHomeIntent.RefreshInstalled -> refreshInstalled()
             is PluginHomeIntent.RefreshSource -> refresh(intent.id)
-            is PluginHomeIntent.SelectKind -> if (!state.value.changing) {
-                if (state.value.page is HomePage.PluginBrowser) {
-                    connections.closeActive()
-                    update { it.copy(pages = it.pages.dropLast(1), overlay = null) }
-                } else update { it.copy(overlay = null) }
-                if (intent.kind != state.value.catalog.selectedKind) {
-                    // Start visual replacement as soon as hide completes. Persistence stays
-                    // authoritative; failed/cancelled changes return to its previous value.
-                    update { it.copy(pendingKind = intent.kind) }
-                    perform {
-                        try {
-                            repository.selectKind(intent.kind)
-                            state.first { it.catalog.selectedKind == intent.kind }
-                        } finally {
-                            update { it.copy(pendingKind = null) }
-                        }
-                    }
-                }
-            }
+            is PluginHomeIntent.SelectKind -> selectKind(intent.kind)
             is PluginHomeIntent.ShowNsfw -> if (state.value.canMutate) perform { repository.setShowNsfw(intent.show) }
             is PluginHomeIntent.MergeDuplicatePlugins -> if (state.value.canMutate) perform { repository.setMergeDuplicatePlugins(intent.merge) }
             is PluginHomeIntent.AddSource -> if (state.value.canMutate) perform(returnPage = HomePage.AddSource) {
@@ -196,10 +203,7 @@ class PluginHomeStore(
             is PluginHomeIntent.ConfirmUninstall -> if (state.value.canMutate && state.value.overlay == HomeOverlay.Uninstall(intent.key)) {
                 update { it.copy(overlay = null) }
                 perform {
-                    if (connections.state.value.active?.installationKey == intent.key) {
-                        connections.closeActive()
-                        connections.awaitIdle()
-                    }
+                    connections.closeSessions(setOf(intent.key))
                     repository.uninstall(intent.key, eraseData = true)
                 }
             }
@@ -223,6 +227,35 @@ class PluginHomeStore(
         }
     }
 
+    private fun selectKind(kind: MediaKind) {
+        if (state.value.changing || state.value.selectingKind) return
+        val browser = state.value.page is HomePage.PluginBrowser
+        val saving = kind != repository.state.value.selectedKind
+        // Publish one lightweight state before closing a session, projecting rows, or writing disk.
+        // All per-kind Browse rows are already prepared by the catalog collector.
+        mutableState.update { current ->
+            current.copy(pages = if (browser) current.pages.dropLast(1) else current.pages,
+                overlay = null, pendingKind = kind.takeIf { saving }, selectingKind = saving,
+                browse = current.browseByKind[kind] ?: current.browse, actionError = null)
+        }
+        if (browser) connections.closeActive()
+        if (!saving) return
+        kindSelections.launch(
+            onFailure = { failure -> fail((failure.message ?: failure.toString()).take(4000)) },
+            onFinish = {
+                // A failed commit restores the repository's applied kind. A successful
+                // commit keeps its optimistic target until prepared catalog state observes it.
+                mutableState.update { current ->
+                    val pending = current.pendingKind?.takeIf {
+                        repository.state.value.selectedKind == it && current.catalog.selectedKind != it
+                    }
+                    current.copy(selectingKind = pending != null, pendingKind = pending,
+                        browse = current.browseByKind[pending ?: current.catalog.selectedKind] ?: current.browse)
+                }
+            },
+        ) { repository.selectKind(kind) }
+    }
+
     private fun manage(key: String, rememberSource: Boolean = true) {
         val entry = state.value.entries[key] ?: return fail("This plugin source is no longer available.")
         if (!state.value.catalog.showNsfw && (entry.plugin.nsfw || hidden(entry.plugin.id))) push(HomePage.Settings(SettingsSection.BROWSE))
@@ -235,7 +268,7 @@ class PluginHomeStore(
     }
 
     private fun open(key: String, rememberSource: Boolean) {
-        if (state.value.changing) return
+        if (state.value.changing || state.value.selectingKind) return
         val entry = state.value.entries[key] ?: return fail("This plugin source is no longer available.")
         val installation = entry.installation ?: return manage(key, rememberSource)
         if (hidden(installation.plugin.id)) return push(HomePage.Settings(SettingsSection.BROWSE))
@@ -300,7 +333,9 @@ class PluginHomeStore(
         if (state.value.page is HomePage.PluginBrowser || state.value.connection.busy) connections.closeActive()
         update { current ->
             val pages = if (current.page is HomePage.PluginBrowser) current.pages.dropLast(1) else current.pages
-            val existing = pages.indexOfLast { it == page }
+            // Indexed navigation must retain its search origin even when the same
+            // category already exists earlier in the return stack.
+            val existing = if (settingsSearchTarget == null) pages.indexOfLast { it == page } else -1
             current.copy(pages = if (existing >= 0) pages.take(existing + 1) else pages + page,
                 overlay = null, actionError = null, settingsSearchTarget = settingsSearchTarget)
         }
@@ -310,11 +345,7 @@ class PluginHomeStore(
     private fun hidden(id: String) = !state.value.catalog.showNsfw && state.value.catalog.isPluginNsfw(id)
 
     private suspend fun closeSourceSession(id: String) {
-        val activeKey = connections.state.value.active?.installationKey ?: return
-        if (repository.state.value.installed.any { it.key == activeKey && it.sourceId == id }) {
-            connections.closeActive()
-            connections.awaitIdle()
-        }
+        connections.closeSessions(repository.state.value.installed.filter { it.sourceId == id }.map { it.key }.toSet())
     }
 
     private fun entries(catalog: PluginRepositoryState): Map<String, PluginEntry> {
@@ -360,9 +391,9 @@ class PluginHomeStore(
 
     // HTTP busy/check timestamps/errors do not change release choices or Browse rows.
     // The repository retains these list/map references for status-only emissions.
-    private fun PluginRepositoryState.hasSamePresentationInputs(other: PluginRepositoryState): Boolean =
+    private fun PluginRepositoryState.hasSamePresentationInputs(other: PluginRepositoryState, includeKind: Boolean = true): Boolean =
         snapshots === other.snapshots && subscriptions === other.subscriptions && installed === other.installed &&
-            selectedKind == other.selectedKind && showNsfw == other.showNsfw &&
+            (!includeKind || selectedKind == other.selectedKind) && showNsfw == other.showNsfw &&
             mergeDuplicatePlugins == other.mergeDuplicatePlugins && preferredInstallations === other.preferredInstallations
 
     private fun update(preparedBrowse: Map<MediaKind, BrowseProjection>? = null, transform: (PluginHomeState) -> PluginHomeState) {
@@ -373,7 +404,10 @@ class PluginHomeStore(
             val catalogChanged = !next.catalog.hasSamePresentationInputs(current.catalog) || next.entries !== current.entries
             val browseChanged = catalogChanged || next.query != current.query || next.browseSourceId != current.browseSourceId ||
                 next.searchLabels != current.searchLabels
-            val countsChanged = catalogChanged || countSource != previousCountSource
+            // Counts are prepared for every kind already; selectedKind and refreshed
+            // block-only entry holders cannot change them.
+            val countsChanged = !next.catalog.hasSamePresentationInputs(current.catalog, includeKind = false) ||
+                countSource != previousCountSource
             val byKind = preparedBrowse ?: if (browseChanged) MediaKind.entries.associateWith { kind ->
                 projectBrowse(next.catalog, next.entries, kind, next.query, next.browseSourceId, next.searchLabels)
             } else current.browseByKind
@@ -423,7 +457,7 @@ class PluginHomeStore(
         operations.launch(
             onStart = { update { it.copy(changing = true, actionError = null) } },
             onFailure = { failure -> fail((failure.message ?: failure.toString()).take(4000)) },
-            onFinish = { pendingReturnPage = null; update { it.copy(changing = false, pendingKind = null) } },
+            onFinish = { pendingReturnPage = null; update { it.copy(changing = false) } },
         ) { block() }
     }
 
@@ -437,6 +471,7 @@ class PluginHomeStore(
     suspend fun awaitIdle() {
         operations.awaitIdle()
         refreshes.awaitIdle()
+        kindSelections.awaitIdle()
         connections.awaitIdle()
     }
 
@@ -446,6 +481,7 @@ class PluginHomeStore(
         if (!closed) {
             closed = true
             refreshes.close()
+            kindSelections.close()
             operations.close()
             lifetime.cancelAndJoin()
         }

@@ -60,10 +60,20 @@ class PluginSessionFactory(
         val callerContext = currentCoroutineContext()
         suspend fun report(phase: PluginLoadPhase) = withContext(callerContext) { onPhase(phase) }
         val expected = PluginDescriptor(plugin.id, plugin.name, release.version, release.versionCode, release.kinds,
-            release.languages)
+            release.languages, protocol = release.protocol)
+        require(release.protocol.incompatibility(host) == null) { release.protocol.incompatibility(host).orEmpty() }
+        crow.evilo.plugin.api.validateProtocolRequirement(release.protocol)
+        require((release.protocol.major == 1 && release.protocol.minimumMinor == 0 && release.protocol.requiredCapabilities.all {
+            it in setOf(crow.evilo.plugin.api.HOST_MEDIA_CAPABILITY, crow.evilo.plugin.api.HOST_HTTP_CAPABILITY, crow.evilo.plugin.api.HOST_STORAGE_CAPABILITY)
+        }) || release.minimumHostVersionCode >= crow.evilo.plugin.api.CONFIGURATION_MINIMUM_HOST_VERSION_CODE) {
+            "Required new protocol features need minimumHostVersionCode protection."
+        }
+        require(host.appVersionCode >= release.minimumHostVersionCode &&
+            (release.maximumHostVersionCode == null || host.appVersionCode <= release.maximumHostVersionCode)) { "Release is incompatible with this host version." }
         val packagePolicy = PackageNetworkPolicy(release.manifestUrl, allowHttp)
         val policy = PluginNetworkPolicy(plugin.id, allowHttp)
         val store = preferences.pluginSession(plugin.id, publisherStorageKey(plugin.id, release, trustedKeys))
+        val credentials = crow.evilo.plugin.runtime.PluginSessionCredentials(publisherStorageKey(plugin.id, release, trustedKeys), plugin.id)
         val verificationKeys = releaseVerificationKeys(release, trustedKeys)
         val packages = CachedPackageClient(packagePolicy.manifestUrl,
             PolicyPackageNetworkClient(transport, packagePolicy), manifests,
@@ -74,7 +84,7 @@ class PluginSessionFactory(
         try {
             onPhase(PluginLoadPhase.LOADING_PACKAGE)
             withContext(Dispatchers.Default) {
-                store.transaction { loaded = WasmlinePluginLoader(host, store, http).loadRemote(
+                store.transaction { loaded = WasmlinePluginLoader(host, store, http, credentials).loadRemote(
                     packagePolicy.manifestUrl,
                     WasmlineLoadOptions(runtimeConfig = WasmlineConfig(supportConcurrent = supportsConcurrentPluginRuntime), trustedKeys = verificationKeys,
                         networkClient = packages,
@@ -89,8 +99,10 @@ class PluginSessionFactory(
                 ) }
             }
             currentCoroutineContext().ensureActive()
-            return PluginMediaSession(BackgroundMediaSource(checkNotNull(loaded), store), http, checkNotNull(manifestDigest), packages)
+            credentials.bind(checkNotNull(loaded).descriptor.configuration)
+            return PluginMediaSession(BackgroundMediaSource(checkNotNull(loaded), store), http, checkNotNull(manifestDigest), packages, credentials, host)
         } catch (failure: Throwable) {
+            credentials.close()
             try {
                 withContext(NonCancellable + Dispatchers.Default) { loaded?.close() }
             } catch (closeFailure: Throwable) {
@@ -106,7 +118,32 @@ private class PluginMediaSession(
     private val http: PluginHttpClient,
     override val verifiedManifestSha256: String,
     private val packages: CachedPackageClient,
-) : MediaSourceSession {
+    private val credentials: crow.evilo.plugin.runtime.PluginSessionCredentials,
+    private val host: HostDescriptor,
+) : crow.evilo.feature.reader.ConfigurableMediaSourceSession {
+    override val configuration: crow.evilo.plugin.api.PluginConfiguration
+        get() = source.descriptor.configuration.let { declared ->
+            val executableGroups = declared.groups.mapNotNull { group ->
+                group.copy(fields = group.fields.filter { field ->
+                    field.control != crow.evilo.plugin.api.PluginFilterControl.UNKNOWN &&
+                        (field.scope != crow.evilo.plugin.api.PluginFilterScope.LOCAL || field.localMetadataKey != null)
+                }).takeIf { it.fields.isNotEmpty() }
+            }
+            declared.copy(groups = executableGroups.takeIf { crow.evilo.plugin.api.HOST_FILTER_CAPABILITY in host.capabilities }.orEmpty(),
+                actions = declared.actions.map { action -> if (crow.evilo.plugin.api.HOST_ACCESS_CAPABILITY in host.capabilities) action
+                    else action.copy(kind = crow.evilo.plugin.api.PluginAccessActionKind.UNSUPPORTED, grants = emptyList()) })
+        }
+
+    override fun grantCredential(actionId: String, accountId: String, secret: String): crow.evilo.plugin.api.PluginCredentialReference {
+        ensureOpen()
+        require(crow.evilo.plugin.api.HOST_ACCESS_CAPABILITY in host.capabilities) { "Session credential support is unavailable." }
+        return credentials.grant(actionId, accountId, secret)
+    }
+
+    override fun revokeCredential(reference: crow.evilo.plugin.api.PluginCredentialReference) {
+        ensureOpen()
+        credentials.revoke(reference)
+    }
     private val mutex = Mutex()
     private val stateLock = StoreLock()
     private var closed = false
@@ -121,10 +158,12 @@ private class PluginMediaSession(
         return http.approvedImageRequest(url, headers)
     }
 
-    override suspend fun imageBytes(url: String, headers: Map<String, String>): ByteArray =
+    override suspend fun imageBytes(url: String, headers: Map<String, String>): ByteArray = imageBytes(url, headers) { }
+
+    override suspend fun imageBytes(url: String, headers: Map<String, String>, onProgress: (crow.evilo.network.ktor.HttpTransferProgress) -> Unit): ByteArray =
         withContext(Dispatchers.Default) {
             ensureOpen()
-            val bytes = http.imageBytes(url, headers)
+            val bytes = http.imageBytes(url, headers, onProgress)
             currentCoroutineContext().ensureActive()
             ensureOpen()
             bytes
@@ -140,6 +179,7 @@ private class PluginMediaSession(
         mutex.withLock {
             val wasOpen = stateLock.withLock { (!closed).also { closed = true } }
             if (wasOpen) {
+                credentials.close()
                 source.close()
             }
         }

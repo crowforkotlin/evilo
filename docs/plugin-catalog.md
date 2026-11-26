@@ -287,10 +287,17 @@ rather than exporting a binary-only ZIP as source.
 
 ## Network and compatibility
 
-The host imposes no origin allowlist and no per-plugin capability declaration.
-Installing a plugin is the authorization decision; the plugin may request any
-absolute HTTP(S) host, method, path, and header set it needs. The host still
-enforces:
+General plugin requests retain no origin allowlist. Required/optional protocol
+capabilities now negotiate before execution and match catalog, signed descriptor
+and runtime descriptor. Installing a plugin does not grant a host-managed token:
+SESSION_TOKEN actions require separate explicit session approval for exact HTTPS
+origin, method and path-prefix grants. `SourceRequest.accessRequirementId` selects
+an operation's opaque session reference; the host inserts the credential only on
+the approved API request. Images, streams, mirrors and unrelated destinations
+receive no host credential by default. No secure persistence, provider login,
+challenge completion or dynamic configuration service is advertised.
+
+General plugin requests still enforce:
 - HTTPS unless the subscribing catalog was added with explicit cleartext consent;
 - no URL credentials and no path traversal;
 - at most 32 request headers of at most 4096 characters, with cookies, `Host`,
@@ -305,8 +312,17 @@ different publishers cannot access each other's values even when their plugin ID
 match. Uninstall with data erasure deletes values only when no installation retains
 that publisher/plugin storage key. Source removal retains data.
 
-Protocol 1.0 capabilities currently include `media.catalog.v1`, `http.request.v1`,
-and `storage.kv.v1`. A missing required capability or a different protocol major
+Protocol 1.1 additionally implements `configuration.filters.v1` and
+`access.session-token.v1`; legacy declarations default to minimum minor 0 and
+required `media.catalog.v1`. Required new features/minor 1 must set
+`minimumHostVersionCode >= 2` because old hosts ignore additive protocol fields.
+Optional typed filters retain old operation defaults. Their schema fits 12 KiB,
+with bounded groups/fields/options/values and earlier-field equality dependencies;
+unknown optional controls are omitted, required unknown controls are refused.
+The full runtime descriptor, including configuration, must equal its verified
+signed descriptor. These are source contracts, not a new exported release.
+
+A missing required capability or a different protocol major
 rejects the release; an unknown optional capability does not. A capability
 describes what the host implements, not a per-plugin grant.
 

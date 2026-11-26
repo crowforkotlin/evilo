@@ -1,6 +1,9 @@
 package crow.evilo.feature.reader
 
 import crow.evilo.model.MediaKind
+import crow.evilo.model.MediaChapter
+import crow.evilo.model.MediaId
+import crow.evilo.model.MediaItem
 import crow.evilo.ui.EviloTransitionPayloadCache
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -10,6 +13,54 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class MediaRouteStateTest {
+    @Test
+    fun readerBackgroundOverridesOnlyTheResolvedReaderMode() {
+        for (appDark in listOf(false, true)) {
+            assertEquals(appDark, readerDarkTheme(ReaderBackground.THEME, appDark))
+            assertFalse(readerDarkTheme(ReaderBackground.LIGHT, appDark))
+            assertTrue(readerDarkTheme(ReaderBackground.DARK, appDark))
+        }
+    }
+
+    @Test
+    fun absentDisconnectedAndNonreaderPagesDoNotClaimReaderSystemBars() {
+        assertFalse(readerHasPage(null, connected = true))
+        for (page in MediaBrowserPage.entries) {
+            val state = MediaBrowserState(MediaKind.MANGA, page = page)
+            assertFalse(readerHasPage(state, connected = false))
+            assertFalse(readerHasPage(state, connected = true))
+        }
+    }
+
+    @Test
+    fun readerClaimEndsOnBackOrDisconnectEvenWithRetainedChapterData() {
+        val chapter = MediaChapter(MediaId("test.plugin", MediaKind.MANGA, "work"), "chapter", "Chapter", "https://media.example/chapter")
+        val state = MediaBrowserState(MediaKind.MANGA, page = MediaBrowserPage.READER,
+            chapters = listOf(chapter), chapterIndex = 0)
+        assertTrue(readerHasPage(state, connected = true))
+        assertFalse(readerHasPage(state, connected = false))
+        assertFalse(readerHasPage(state.copy(chapterIndex = 1), connected = true))
+        assertFalse(readerHasPage(state.copy(page = MediaBrowserPage.DETAILS), connected = true))
+        assertFalse(readerHasPage(state.backDestination(), connected = true))
+    }
+
+    @Test
+    fun previewRetainsItsCoverOnTheFirstDismissalFrame() {
+        assertFalse(mediaCoverPreviewRetained(current = false, target = false, running = false))
+        assertTrue(mediaCoverPreviewRetained(current = false, target = true, running = false))
+        assertTrue(mediaCoverPreviewRetained(current = true, target = false, running = false))
+        assertTrue(mediaCoverPreviewRetained(current = false, target = false, running = true))
+    }
+
+    @Test
+    fun headerAndPreviewKeysNeverCompeteWithPageBounds() {
+        val cover = MediaCoverKey(Any(), "work", "https://images.invalid/cover")
+        assertEquals(MediaCoverHeaderKey(cover), MediaCoverHeaderKey(cover))
+        assertEquals(MediaCoverPreviewKey(cover), MediaCoverPreviewKey(cover))
+        assertNotEquals<Any>(cover, MediaCoverHeaderKey(cover))
+        assertNotEquals<Any>(MediaCoverHeaderKey(cover), MediaCoverPreviewKey(cover))
+    }
+
     @Test
     fun packagePreparationAndSessionArrivalKeepTheCatalogTarget() {
         val initial = MediaBrowserState(MediaKind.MANGA)
@@ -80,6 +131,96 @@ class MediaRouteStateTest {
         assertNotEquals(cover, cover.copy(scope = Any()))
         assertNotEquals(cover, cover.copy(mediaId = "plugin:manga:456"))
         assertNotEquals(cover, cover.copy(url = "https://images.example/123-new.jpg"))
+    }
+
+    @Test
+    fun realListAndDetailsCoverKeysMatchOnlyTheirSourceOriginAndSession() {
+        val scope = Any()
+        val listed = MediaItem(MediaId("provider", MediaKind.MANGA, "work"), "List title",
+            "https://provider.invalid/work", coverUrl = "https://images.invalid/work.jpg")
+        val details = listed.copy(title = "Details title", description = "Loaded description")
+        val endpoint = mediaCoverKey(listed, scope, "source:provider", MediaBrowserPage.SEARCH)
+        assertEquals(endpoint, mediaCoverKey(details, scope, "source:provider", MediaBrowserPage.SEARCH))
+        assertNotEquals(endpoint, mediaCoverKey(details, scope, "source:provider", MediaBrowserPage.CATALOG))
+        assertNotEquals(endpoint, mediaCoverKey(details, scope, "mirror:provider", MediaBrowserPage.SEARCH))
+        assertNotEquals(endpoint, mediaCoverKey(details, Any(), "source:provider", MediaBrowserPage.SEARCH))
+        assertNotEquals(endpoint, mediaCoverKey(details.copy(coverUrl = "https://images.invalid/replaced.jpg"),
+            scope, "source:provider", MediaBrowserPage.SEARCH))
+        assertEquals(null, mediaCoverKey(details.copy(coverUrl = " "), scope, "source:provider", MediaBrowserPage.SEARCH))
+    }
+
+    @Test
+    fun workDetailsDisplayNamedProviderMetadataInsteadOfOperationExtensions() {
+        val work = MediaItem(MediaId("provider", MediaKind.MANGA, "work"), "Title", "https://provider.invalid/work",
+            extensions = mapOf(
+                "copymanga.status" to "{\"name\":\"Ongoing\",\"value\":0}",
+                "copymanga.alias" to "Other title",
+                "copymanga.datetime_updated" to "2026-11-25T12:34:56Z",
+                "copymanga.popular" to "12345",
+                "copymanga.region" to "{\"name\":\"Japan\"}",
+                "copymanga.reclass" to "{\"name\":\"Manga\"}",
+                "copymanga.free_type" to "{\"name\":\"Free\"}",
+                "copymanga.last_chapter" to "{\"name\":\"Chapter 12\",\"uuid\":\"private-id\"}",
+                "copymanga.origin" to "https://provider.invalid/?token=private",
+                "copymanga.is_login" to "true",
+                "copymanga.groups" to "{\"origin\":\"private\"}",
+                "secret" to "private"))
+        assertEquals(listOf(
+            MediaDetailMetadata(MediaDetailField.STATUS, "Ongoing"),
+            MediaDetailMetadata(MediaDetailField.ALIAS, "Other title"),
+            MediaDetailMetadata(MediaDetailField.UPDATED, "2026-11-25T12:34:56Z"),
+            MediaDetailMetadata(MediaDetailField.POPULARITY, "12345"),
+            MediaDetailMetadata(MediaDetailField.REGION, "Japan"),
+            MediaDetailMetadata(MediaDetailField.CATEGORY, "Manga"),
+            MediaDetailMetadata(MediaDetailField.ACCESS, "Free"),
+            MediaDetailMetadata(MediaDetailField.LATEST_CHAPTER, "Chapter 12")), mediaDetailMetadata(work))
+    }
+
+    @Test
+    fun missingNamesUnknownKeysUrlsAndNumericStatusCodesAreNotInventedAsMetadata() {
+        val work = MediaItem(MediaId("provider", MediaKind.MANGA, "work"), "Title", "https://provider.invalid/work",
+            extensions = mapOf(
+                "hotmanga.status" to "1",
+                "hotmanga.region" to "{\"value\":2}",
+                "hotmanga.free_type" to "true",
+                "hotmanga.alias" to "https://provider.invalid/?token=private",
+                "hotmanga.last_chapter" to "{\"uuid\":\"private\"}",
+                "hotmanga.popular" to "-1",
+                "hotmanga.datetime_updated" to "unknown",
+                "unknown.status" to "Complete",
+                "unknown.total_chapters" to "1000"))
+        assertEquals(emptyList(), mediaDetailMetadata(work))
+        assertEquals(listOf(MediaDetailMetadata(MediaDetailField.STATUS, "Complete")),
+            mediaDetailMetadata(work.copy(extensions = mapOf("hotmanga.status" to "{\"name\":\"Complete\"}"))))
+    }
+
+    @Test
+    fun actualAliasArraysKeepTitlePunctuationButRemoveDuplicatesAndMainTitle() {
+        val work = MediaItem(MediaId("provider", MediaKind.MANGA, "work"), "Main title", "https://provider.invalid/work",
+            extensions = mapOf("copymanga.alias" to "[\"Main title\",\"Other, Part One\",\" other,  part one \",\"Second\"]"))
+        assertEquals(listOf(MediaDetailMetadata(MediaDetailField.ALIAS, "Other, Part One"),
+            MediaDetailMetadata(MediaDetailField.ALIAS, "Second")), mediaDetailMetadata(work))
+    }
+
+    @Test
+    fun sameChapterIdInDifferentWorksNeverSharesReaderSaveState() {
+        fun state(work: String): MediaBrowserState {
+            val id = MediaId("provider", MediaKind.MANGA, work)
+            return MediaBrowserState(MediaKind.MANGA, page = MediaBrowserPage.READER,
+                selectedItem = MediaItem(id, work, "https://provider.invalid/work"),
+                chapters = listOf(MediaChapter(id, "chapter-1", "Chapter", "https://provider.invalid/chapter")), chapterIndex = 0)
+        }
+        assertNotEquals(mediaPageKey(state("a")), mediaPageKey(state("b")))
+        val current = state("a")
+        assertEquals(mediaPageKey(current), mediaPageKey(current.copy(busy = true, requestedChapterIndex = 1)))
+        assertNotEquals(mediaPageKey(current), mediaPageKey(current.copy(listOrigin = MediaBrowserPage.SEARCH)))
+    }
+
+    @Test
+    fun separateSearchTargetDoesNotChangeOnQueryOrLoadingUpdates() {
+        val state = MediaBrowserState(MediaKind.MANGA, page = MediaBrowserPage.SEARCH)
+        assertEquals(mediaPageKey(state), mediaPageKey(state.copy(query = "next", searchDraft = "draft", busy = true)))
+        assertNotEquals(mediaPageKey(state), mediaPageKey(state.copy(page = MediaBrowserPage.CATALOG)))
     }
 
     @Test

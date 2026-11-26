@@ -24,7 +24,7 @@ class AppearanceSettingsStoreTest {
             repository.failWrites = true
             store.dispatch(AppearanceSettingsIntent.SelectPreset(ThemePreset.LAVENDER))
             runCurrent()
-            assertEquals(ThemePreset.TEAL, store.state.value.settings.preset)
+            assertEquals(ThemePreset.MONOCHROME, store.state.value.settings.preset)
             assertEquals("Write failed.", store.state.value.error)
             assertFalse(store.state.value.saving)
             assertEquals(1L, store.state.value.revision)

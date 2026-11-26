@@ -1,0 +1,37 @@
+<resources>
+    <string name="media_catalog_close_search">Close search</string>
+    <string name="media_catalog_filter">Local filters</string>
+    <string name="media_catalog_filter_active">Local filters applied</string>
+    <string name="media_catalog_filter_description">Changes apply immediately to loaded works only; no remote filtering or extra pages</string>
+    <string name="media_catalog_sort">Sort</string>
+    <string name="media_catalog_sort_source">Source order</string>
+    <string name="media_catalog_sort_title_ascending">Title: ascending</string>
+    <string name="media_catalog_sort_title_descending">Title: descending</string>
+    <string name="media_catalog_filter_fields">Text filters</string>
+    <string name="media_catalog_author">Author</string>
+    <string name="media_catalog_keyword">Title or description</string>
+    <string name="media_catalog_reset">Reset</string>
+    <string name="media_catalog_apply">Apply</string>
+    <string name="media_catalog_done">Done</string>
+    <string name="media_catalog_no_local_matches">No loaded works match these local filters</string>
+    <string name="media_catalog_no_local_matches_description">Change the author or keyword, or reset filters; unloaded works are not searched</string>
+    <string name="media_catalog_source_page">Source page %1$d</string>
+    <string name="media_catalog_page_pending">Source page —</string>
+    <string name="media_catalog_page_hint">Double-tap to go to the top, then double-tap to return to your saved catalog position</string>
+    <string name="media_catalog_top">Go to top</string>
+    <string name="media_catalog_restore_position">Return to saved position</string>
+    <string name="media_catalog_full_title">Full title</string>
+    <string name="media_catalog_full_authors">Full author list</string>
+    <string name="media_detail_provider_filters">Source filters</string>
+    <string name="media_detail_provider_filters_active">Source filters applied</string>
+    <string name="media_detail_status">Status</string>
+    <string name="media_detail_alias">Also known as</string>
+    <string name="media_detail_updated">Updated</string>
+    <string name="media_detail_popularity">Popularity</string>
+    <string name="media_detail_region">Region</string>
+    <string name="media_detail_category">Category</string>
+    <string name="media_detail_access">Availability</string>
+    <string name="media_detail_latest_chapter">Latest chapter</string>
+    <string name="media_detail_chapters">Chapters</string>
+    <string name="media_detail_episodes">Episodes</string>
+</resources>

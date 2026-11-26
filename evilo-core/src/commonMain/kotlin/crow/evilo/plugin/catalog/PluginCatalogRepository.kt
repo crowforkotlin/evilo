@@ -441,6 +441,9 @@ class PluginCatalogRepository(
             (release.maximumHostVersionCode != null && host.appVersionCode > release.maximumHostVersionCode)) {
             return PluginBlock(PluginBlockCode.HOST_INCOMPATIBLE, "This plugin release does not support application ${host.appVersion}.")
         }
+        release.protocol.incompatibility(host)?.let {
+            return PluginBlock(PluginBlockCode.PROTOCOL_INCOMPATIBLE, it)
+        }
         return null
     }
 
@@ -474,9 +477,10 @@ class PluginCatalogRepository(
         require(releaseBlockReason(listing, release) == null) { releaseBlockReason(listing, release).orEmpty() }
         val current = requireNotNull(state.value.listingByKey[listing.key])
         require(verified.id == current.plugin.id && verified.version == release.version && verified.versionCode == release.versionCode &&
-            verified.kinds == release.kinds && verified.languages == release.languages) {
+            verified.kinds == release.kinds && verified.languages == release.languages && verified.protocol == release.protocol) {
             "The signed plugin descriptor does not match its catalog release."
         }
+        crow.evilo.plugin.api.validatePluginDescriptorConfiguration(verified)
         val previous = mutableState.value.installed.firstOrNull { it.key == current.key }
         require(verifiedManifestSha256 != null && Regex("[0-9a-f]{64}").matches(verifiedManifestSha256) &&
             (release.manifestSha256 == null || release.manifestSha256 == verifiedManifestSha256)) { "Installation requires the verified signed manifest digest." }

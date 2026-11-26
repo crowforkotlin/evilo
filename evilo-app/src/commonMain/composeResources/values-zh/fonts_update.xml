@@ -1,0 +1,14 @@
+<resources>
+    <string name="fonts_update_refresh">刷新字体列表</string>
+    <string name="fonts_update_refreshing">正在刷新字体列表…</string>
+    <string name="fonts_update_bundled">当前显示应用内置的字体列表。</string>
+    <string name="fonts_update_cached">当前显示已保存的字体列表。</string>
+    <string name="fonts_update_remote">当前显示刷新后的字体列表。</string>
+    <string name="fonts_update_refresh_failed">无法刷新字体，请重试。当前列表未改变。%1$s</string>
+    <string name="fonts_update_available">有更新 · %1$s</string>
+    <string name="fonts_update_download">下载更新</string>
+    <string name="fonts_update_keep_applied">先下载，准备好后再应用。</string>
+    <string name="fonts_update_ready">更新已下载，应用后即可使用。</string>
+    <string name="fonts_update_removed">已保存的字体 · 不再提供下载</string>
+    <string name="fonts_update_pull_hint">下拉刷新。下载字体后，点击应用。</string>
+</resources>

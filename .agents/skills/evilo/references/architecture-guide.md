@@ -25,6 +25,17 @@ The shared dependency direction is `evilo-app -> evilo-core -> evilo-library`.
 Core returns models and image bytes, never Compose types. Provider code and
 release artifacts belong in independent repositories, not app dependencies.
 
+`EviloPreferencesCodec` retains `encodeDefaults = true` for historical fields.
+Nullable reader fields use `@EncodeDefault(NEVER)` to omit default null values:
+brightness (reader field 16), text-only resume image index (position field 4), and
+partial per-work layout/direction/fit (override fields 2–4). Protobuf cannot encode
+null optional properties; removing all default encoding would instead risk changing
+historical absent-field semantics. `EviloPreferencesCodec.fresh()` initializes new
+storage to Default (serialized MONOCHROME); old field 10 still defaults to Teal on
+historical decoding. Historical BLACK/WHITE enum indices remain decodable and the
+appearance store presents both as Default. Do not renumber fields or overwrite
+other explicit saved presets.
+
 ## Startup and dependencies
 
 `App()` calls `rememberAppStorageFactory()` and `AppEnvironment.create()`.
@@ -42,13 +53,15 @@ startup dispatches `PluginHomeIntent.RefreshInstalled`; previews explicitly use 
 stores. `KoinIsolatedContext` exposes the environment to Compose.
 
 Normal shutdown closes the home store, appearance store, reader settings store,
-font settings store and owned native font faces, connection controller, Coil,
+image settings store, reader experience store, font settings store and owned native
+font faces, connection controller, Coil,
 HTTP transport, app scope, storage, and Koin in
 that order. Font operations finish before native faces and persistence are closed. Theme
 selection uses visual preview cards and HSV controls, not hexadecimal entry.
 `EviloThemeRevealHost` owns one transient in-memory old-theme frame and a circular
-mask; keep a single app/session composition, release the frame on failure/disposal,
-and honor reduced motion. App-bar surfaces paint status insets before padding the
+mask; request an actual old draw before optional bitmap readback and retain alternating
+display-list layers as the mask fallback. Keep a single app/session composition,
+release retained drawings on failure/disposal, and honor reduced motion. App-bar surfaces paint status insets before padding the
 controls; browser/reader own top insets rather than inheriting a parent spacer.
 `closeResources()` attempts
 all closes and preserves suppressed failures. Startup retry waits for the prior
@@ -96,16 +109,28 @@ form text and local version selection may stay in Compose state.
   new default. Preserve timestamps for unchanged releases and conservative NSFW
   classifications across installed copies.
 - `MediaBrowserController` handles typed search/detail/chapter/pagination intents.
-  Its Koin factory receives the session and selected `MediaKind`; the Compose
-  route closes the controller and image scope on disposal. Nested Back retains
+  Its Koin factory receives a retained session view and selected `MediaKind`; the
+  Compose route closes images, then the controller and retained view on disposal.
+  `AppPluginController.retainSession()` keeps ordinary outgoing pages authorized
+  until the last view releases; destructive source/install changes and shutdown
+  force close. The original session, not its view, remains the home/theme identity. Nested Back retains
   catalog results/query and saveable list positions rather than searching again.
-  `EviloPredictiveBackHandler` mounts render-only back snapshots. Details-to-catalog
-  Back seeks the shared-cover transition with gesture progress; other routes
-  transform the complete outgoing page (including app bar) using
-  `EviloPredictiveMotion`. Only completion dispatches
-  Back. Cancellation retains the
-  page/session, stale navigation keys cannot pop replacement pages, and root home
-  Back remains available to the operating system. Keep the handler callback stable.
+  `EviloPredictiveBackHandler` consumes platform gesture events without changing
+  page targets. Only normal completion dispatches Back; app-bar/system/Escape then
+  use the same ordinary 20dp/460ms slide-and-fade, including shared-cover matching.
+  Cancellation retains the page/session. Home owns browser-to-home Back/Close;
+  media owns nested Search/Details/Reader returns. Catalogue and submitted search
+  retain separate list snapshots, provider-filter identities and failed-page retry
+  requests. Stable navigation keys do not include response/loading payloads. Stale navigation/session keys cannot
+  pop replacement pages, and root home Back remains available to the operating
+  system. Keep the handler callback stable. Page/browser/root callbacks remain
+  enabled according to route and overlay ownership, not IME visibility; Android's
+  IME handles the first Back before the default-priority app callbacks. Pending
+  keyboard-hide inset updates must not unregister or discard the next page Back.
+  A completed page return clears search focus and hides IME; a canceled gesture
+  does neither. Home/media app bars retain their normal geometry and elevation
+  during keyboard changes; compact navigation and reader chrome keep their own
+  visibility rules.
 - `LatestOperation` cancels obsolete jobs and serializes replacements with a
   mutex. Keep its generation checks so older callbacks cannot overwrite the
   newer operation's error or busy state. Returning from Add Source/source selection
@@ -163,7 +188,23 @@ messages, header values, credentials, paths, queries, and fragments. Debug-only
 image details retain the typed policy rejection and a validated header name. Keep icon/cover/page
 states separate and single-image retry; cover-header SDK changes need runtime evidence.
 Video playback is external and cannot forward plugin headers; in-app video,
-library/history/downloads, saved progress, and synchronization are not implemented.
+bookshelf/history/download management and synchronization are not implemented.
+`ReaderExperienceStore` restores bounded qualified work/chapter resume positions and
+versioned guide completion, commits debounced positions, and drains pending writes
+before storage closes. `NovelReaderContent` measures viewport text pages and retains
+UTF-16 character anchors; the SDK still orders text, streams, then images, without
+inline-image positions. Page zoom and original-byte Save/Share/Info are app-owned.
+`ImageSettingsStore` controls Off/2/4 bounded lookahead, page fade, thumbnail visibility
+and the actual 16/32/64 MiB shared memory cache. Disk cache remains disabled.
+
+Typed plugin forms and session-token access use the optional SDK configuration
+contract. Only explicitly bound local metadata fields project loaded items; provider
+fields enter immutable operation snapshots. Credential references and secrets remain
+session memory. `PluginSessionCredentials` inserts a token only after exact HTTPS
+origin/method/path/header grants and release request approval; image requests never
+inherit account credentials. Required unsupported features are rejected before guest
+operations. Persistent secure credentials and provider login/challenge services are
+not implemented or advertised.
 
 DataStore owns `evilo.preferences.pb`; Room3 owns `evilo.catalogs.db`.
 `PluginSessionFactory` passes `publisherStorageKey()` to
@@ -183,14 +224,21 @@ only the selected publisher/plugin key so another publisher's failed cleanup
 cannot block it. Source removal retains KV.
 New duplicate/default preferences use Protobuf fields 5/6; font selection and
 file digests use fields 7/8, appearance mode/preset/custom accents use fields 9–11,
-and reader settings use field 12. Existing fields are not renumbered.
+and reader settings use field 12. Image settings, guide completion, reading positions
+and work overrides append fields 23–26. Existing fields are not renumbered.
 `AppearanceSettingsStore` and `ReaderSettingsStore` restore before environment
 publication and commit preferences before publishing applied changes; neither owns
 plugin KV or reading progress. Font configuration is a nested FONTS settings page.
 `FontSettingsStore`
 restores host-owned font files; only explicit Download requests use the transport's
-approved HTTPS asset redirects. Ordinary plugin/catalogue/image redirects remain
-rejected. Pin duplicate defaults before destructive source changes or release
+approved HTTPS asset redirects. `resolveApprovedAssetRedirect()` replaces signed query
+parameters rather than inheriting them from the previous hop; each resulting font URL
+still requires the exact repository/selected-filename policy. Font files use a
+120-second request deadline rather than ordinary 30-second request deadlines,
+with 30-second connect and 60-second idle bounds. Retry can re-register an already
+saved file only after exact size/hash/header/decode verification; failed preference
+commits never publish readiness. Ordinary
+plugin/catalogue/image redirects remain rejected. Pin duplicate defaults before destructive source changes or release
 replacement so a new installation timestamp cannot select another source; preserve a
 removed default while another installation exists and prune only IDs with no copy.
 

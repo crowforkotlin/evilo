@@ -1,0 +1,23 @@
+<resources>
+    <string name="settings_plan_search_title">Search settings</string>
+    <string name="settings_plan_search_submit">Search settings</string>
+    <string name="settings_plan_search_close">Close settings search</string>
+    <string name="settings_plan_theming_title">Theme</string>
+    <string name="settings_plan_network_title">Network</string>
+    <string name="settings_plan_section_path">%1$s - %2$s</string>
+    <string name="settings_plan_appearance_path">%1$s - %2$s - %3$s</string>
+    <string name="settings_plan_theming_description">Choose the appearance mode, color scheme and custom accents</string>
+    <string name="settings_plan_theme_sheet_title">View all color schemes</string>
+    <string name="settings_plan_libraries_error_title">Library definitions could not be loaded</string>
+    <string name="settings_plan_libraries_error_hint">The packaged dependency and license definitions are unavailable. Reload to try reading them again.</string>
+    <string name="settings_plan_libraries_empty_title">No library definitions</string>
+    <string name="settings_plan_libraries_empty_hint">The packaged dependency list does not contain any libraries.</string>
+    <string name="settings_plan_license_expand">Show license text</string>
+    <string name="settings_plan_license_collapse">Hide license text</string>
+    <string name="settings_plan_reader_images">Image layout</string>
+    <string name="settings_plan_reader_spread_hint">Pairs are used only in sufficiently wide image viewports. Narrow windows keep one source page at a time.</string>
+    <string name="settings_plan_reader_platform">Device controls</string>
+    <string name="settings_plan_reader_custom_brightness">Override brightness while reading</string>
+    <string name="settings_plan_reader_work">This work</string>
+    <string name="settings_plan_reader_work_scope">Only reading mode, direction and image fit are saved for this work. Other settings above remain global.</string>
+</resources>

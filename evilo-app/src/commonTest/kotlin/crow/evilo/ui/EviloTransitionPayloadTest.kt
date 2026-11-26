@@ -50,29 +50,37 @@ class EviloTransitionPayloadTest {
     }
 
     @Test
-    fun backDuringEnterReusesTheMountedOutgoingHolder() {
+    fun publishedBackReusesTheMountedOutgoingHolderAndRefreshesItsContent() {
         val first = UnhashablePage("catalog")
         val details = UnhashablePage("details")
         val cache = EviloTransitionPayloadCache(first) { it.route }
         val mounted = cache.target(first)
-        cache.target(details)
+        val outgoing = cache.target(details)
+        val published = UnhashablePage("catalog")
 
-        assertSame(mounted, cache.backTarget(UnhashablePage("catalog")))
-        assertSame(first, mounted.value)
-        assertSame(mounted, cache.target(UnhashablePage("catalog")))
+        assertSame(mounted, cache.target(published))
+        assertSame(published, mounted.value)
+        assertSame(details, outgoing.value)
     }
 
     @Test
-    fun committedPreviewIsReusedWhenTheStorePublishesItsDestination() {
-        val current = UnhashablePage("current")
-        val previous = UnhashablePage("previous")
-        val cache = EviloTransitionPayloadCache(current) { it.route }
-        val preview = EviloTransitionPayload(previous, previous.route)
-        cache.adopt(preview)
-        val published = UnhashablePage("previous")
+    fun successivePublishedReturnsKeepDistinctOutgoingSnapshots() {
+        val root = UnhashablePage("settings")
+        val appearance = UnhashablePage("appearance")
+        val fonts = UnhashablePage("fonts")
+        val cache = EviloTransitionPayloadCache(root) { it.route }
+        cache.target(appearance)
+        val outgoingFonts = cache.target(fonts)
+        val restoredAppearance = UnhashablePage("appearance")
+        val outgoingAppearance = cache.target(restoredAppearance)
+        val restoredRoot = UnhashablePage("settings")
+        val destination = cache.target(restoredRoot)
 
-        assertSame(preview, cache.target(published))
-        assertSame(published, preview.value)
+        assertNotSame(outgoingFonts, outgoingAppearance)
+        assertNotSame(outgoingAppearance, destination)
+        assertSame(fonts, outgoingFonts.value)
+        assertSame(restoredAppearance, outgoingAppearance.value)
+        assertSame(restoredRoot, destination.value)
     }
 
     @Test
@@ -84,7 +92,7 @@ class EviloTransitionPayloadTest {
     }
 
     @Test
-    fun predictiveBackAndPageAnimationShareTheCurrentTarget() {
+    fun backActionQueueAndPageAnimationShareTheCurrentTarget() {
         val current = UnhashablePage("page")
         val state = EviloBackTransitionState(current) { it.route }
         assertSame(state.transition.currentState, state.target(current))

@@ -1,0 +1,37 @@
+<resources>
+    <string name="media_catalog_close_search">关闭搜索</string>
+    <string name="media_catalog_filter">本地筛选</string>
+    <string name="media_catalog_filter_active">已应用本地筛选</string>
+    <string name="media_catalog_filter_description">即时筛选已载入作品；不请求远端筛选或自动载入下一页</string>
+    <string name="media_catalog_sort">排序</string>
+    <string name="media_catalog_sort_source">来源顺序</string>
+    <string name="media_catalog_sort_title_ascending">标题升序</string>
+    <string name="media_catalog_sort_title_descending">标题降序</string>
+    <string name="media_catalog_filter_fields">内容筛选</string>
+    <string name="media_catalog_author">作者</string>
+    <string name="media_catalog_keyword">标题或简介</string>
+    <string name="media_catalog_reset">重置</string>
+    <string name="media_catalog_apply">应用</string>
+    <string name="media_catalog_done">完成</string>
+    <string name="media_catalog_no_local_matches">没有已载入作品符合本地筛选</string>
+    <string name="media_catalog_no_local_matches_description">修改作者或关键词，或重置筛选；不搜索尚未载入的作品</string>
+    <string name="media_catalog_source_page">来源第 %1$d 页</string>
+    <string name="media_catalog_page_pending">来源页 —</string>
+    <string name="media_catalog_page_hint">双击页数回到顶部，再次双击返回此目录中保存的位置</string>
+    <string name="media_catalog_top">回到顶部</string>
+    <string name="media_catalog_restore_position">返回保存的位置</string>
+    <string name="media_catalog_full_title">完整标题</string>
+    <string name="media_catalog_full_authors">完整作者</string>
+    <string name="media_detail_provider_filters">来源筛选</string>
+    <string name="media_detail_provider_filters_active">已应用来源筛选</string>
+    <string name="media_detail_status">状态</string>
+    <string name="media_detail_alias">别名</string>
+    <string name="media_detail_updated">更新日期</string>
+    <string name="media_detail_popularity">热度</string>
+    <string name="media_detail_region">地区</string>
+    <string name="media_detail_category">分类</string>
+    <string name="media_detail_access">阅读限制</string>
+    <string name="media_detail_latest_chapter">最新章节</string>
+    <string name="media_detail_chapters">章节</string>
+    <string name="media_detail_episodes">剧集</string>
+</resources>

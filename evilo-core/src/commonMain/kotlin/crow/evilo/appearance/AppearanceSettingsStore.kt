@@ -49,7 +49,7 @@ class AppearanceSettingsStore(
     suspend fun initialize() = operations.withLock {
         try {
             val saved = preferences.appearanceSettings.first()
-            mutable.update { it.copy(settings = saved, initialized = true, error = null) }
+            mutable.update { it.copy(settings = saved.copy(preset = saved.preset.currentPreset()), initialized = true, error = null) }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
             mutable.update { it.copy(initialized = false, error = detail(failure)) }
@@ -73,7 +73,7 @@ class AppearanceSettingsStore(
                         val saved = preferences.updateAppearanceSettings { current ->
                             when (intent) {
                                 is AppearanceSettingsIntent.SelectMode -> current.copy(mode = intent.mode)
-                                is AppearanceSettingsIntent.SelectPreset -> current.copy(preset = intent.preset)
+                                is AppearanceSettingsIntent.SelectPreset -> current.copy(preset = intent.preset.currentPreset())
                                 is AppearanceSettingsIntent.SelectPageTransition -> current.copy(pageTransition = intent.style)
                                 is AppearanceSettingsIntent.ApplyCustomColors -> {
                                     require(intent.colors.isValid()) { "Custom theme colors must be six-digit RGB values." }
@@ -82,7 +82,7 @@ class AppearanceSettingsStore(
                                 AppearanceSettingsIntent.Refresh -> current
                             }
                         }
-                        mutable.update { it.copy(settings = saved, error = null) }
+                        mutable.update { it.copy(settings = saved.copy(preset = saved.preset.currentPreset()), error = null) }
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) { mutable.update { it.copy(error = detail(failure)) } }

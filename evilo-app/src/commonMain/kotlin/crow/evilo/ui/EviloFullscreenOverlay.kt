@@ -4,8 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
@@ -21,6 +21,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -37,6 +38,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 
@@ -65,7 +69,7 @@ internal class EviloFullscreenOverlayState {
 
 internal class EviloFullscreenOverlayEntry(val key: String,
     val content: @Composable (dismiss: ((() -> Unit)?) -> Unit) -> Unit) {
-    val visibility = MutableTransitionState(false).apply { targetState = true }
+    val visibility = MutableTransitionState(false)
     var closing by mutableStateOf(false)
     var restoreContentFocus: Boolean = false
 }
@@ -79,6 +83,8 @@ internal fun EviloFullscreenOverlayHost(content: @Composable () -> Unit) {
     val state = remember { EviloFullscreenOverlayState() }
     val entry = state.entry
     val parentActive = LocalEviloPageActive.current
+    val slideDistance = with(LocalDensity.current) { EviloMotion.PageSlideDistance.roundToPx() }
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
     val contentFocus = remember { FocusRequester() }
     var removalDraw by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
     LaunchedEffect(state) {
@@ -119,14 +125,23 @@ internal fun EviloFullscreenOverlayHost(content: @Composable () -> Unit) {
             }
             if (entry != null) key(entry) {
                 val overlayFocus = remember { FocusRequester() }
-                LaunchedEffect(entry) { overlayFocus.requestFocus() }
+                LaunchedEffect(entry) {
+                    // Mount an initially hidden overlay before starting its page entrance.
+                    withFrameNanos { }
+                    if (!entry.closing) entry.visibility.targetState = true
+                }
                 val latestState by rememberUpdatedState(state)
-                if (!LocalInspectionMode.current) PredictiveBackHandler(enabled = true, onBack = {
-                    progress -> progress.collect { }; latestState.dismiss()
-                })
+                if (!LocalInspectionMode.current) PredictiveBackHandler(enabled = true,
+                    onBack = remember(entry) {
+                        { progress ->
+                            progress.collect { }
+                            if (latestState.entry === entry && !entry.closing) latestState.dismiss()
+                        }
+                    })
                 AnimatedVisibility(visibleState = entry.visibility, modifier = Modifier.fillMaxSize(),
-                    enter = fadeIn(EviloMotion.componentSpec()) + scaleIn(EviloMotion.spatialSpec(), initialScale = 0.97f),
-                    exit = fadeOut(EviloMotion.componentSpec()) + scaleOut(EviloMotion.spatialSpec(), targetScale = 0.97f)) {
+                    enter = fadeIn(EviloMotion.spatialSpec()) + slideInHorizontally(EviloMotion.spatialSpec()) { direction * slideDistance },
+                    exit = fadeOut(EviloMotion.spatialSpec()) + slideOutHorizontally(EviloMotion.spatialSpec()) { direction * slideDistance }) {
+                    LaunchedEffect(entry) { if (!entry.closing) overlayFocus.requestFocus() }
                     CompositionLocalProvider(LocalEviloPageActive provides (parentActive && !entry.closing)) {
                         Box(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
                             if (event.key == Key.Escape) {

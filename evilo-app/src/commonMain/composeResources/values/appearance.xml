@@ -10,11 +10,11 @@
     <string name="appearance_theme_position">%1$d of %2$d</string>
     <string name="appearance_view_all_themes">View all themes fullscreen</string>
     <string name="appearance_back_to_carousel">Back</string>
-    <string name="appearance_preset_teal">Evilo teal (default)</string>
+    <string name="appearance_preset_teal">Evilo teal</string>
     <string name="appearance_preset_green_apple">Green apple</string>
     <string name="appearance_preset_lavender">Lavender</string>
     <string name="appearance_preset_midnight_dusk">Midnight dusk</string>
-    <string name="appearance_preset_monochrome">Monochrome</string>
+    <string name="appearance_preset_monochrome">Default</string>
     <string name="appearance_preset_dynamic">Android dynamic colors</string>
     <string name="appearance_preset_custom">Custom</string>
     <string name="appearance_dynamic_description">Use wallpaper colors on Android 12 or later. Other platforms use Evilo teal.</string>

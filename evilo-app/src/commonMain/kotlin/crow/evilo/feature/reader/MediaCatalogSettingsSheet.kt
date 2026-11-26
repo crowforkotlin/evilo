@@ -1,0 +1,139 @@
+package crow.evilo.feature.reader
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import crow.evilo.app.resources.*
+import crow.evilo.ui.EviloIcons
+import crow.evilo.ui.EviloLayout
+import crow.evilo.ui.EviloMotion
+import crow.evilo.ui.EviloSettingContent
+import crow.evilo.ui.EviloSettingsGroup
+import crow.evilo.ui.EviloSheetAppearance
+import androidx.compose.ui.unit.dp
+import crow.evilo.ui.EviloSpacing
+import crow.evilo.ui.LocalEviloDarkTheme
+import crow.evilo.ui.LocalEviloPageActive
+import crow.evilo.ui.eviloSheetProperties
+import org.jetbrains.compose.resources.stringResource
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun MediaCatalogSettingsSheet(state: CatalogDisplaySettingsState, installationKey: String,
+    onIntent: (CatalogDisplaySettingsIntent) -> Unit, onDismiss: () -> Unit, detailsOnly: Boolean = false) {
+    val preferences = state.preferences
+    val settings = preferences.effective(installationKey)
+    val global = preferences.usesGlobal(installationKey)
+    val enabled = LocalEviloPageActive.current && state.initialized && !state.saving && state.error == null && installationKey.isNotBlank()
+    val update: (CatalogDisplaySettings) -> Unit = { onIntent(CatalogDisplaySettingsIntent.Update(installationKey, it)) }
+    MaterialTheme(motionScheme = EviloMotion.SheetScheme) {
+        ModalBottomSheet(onDismissRequest = onDismiss,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), sheetMaxWidth = EviloLayout.SheetMaxWidth,
+            containerColor = EviloSheetAppearance.containerColor,
+            contentColor = EviloSheetAppearance.contentColor,
+            scrimColor = EviloSheetAppearance.scrimColor,
+            dragHandle = { EviloSheetAppearance.DragHandle() }, tonalElevation = 0.dp,
+            properties = eviloSheetProperties(LocalEviloDarkTheme.current)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(EviloSpacing.Large),
+                verticalArrangement = Arrangement.spacedBy(EviloSpacing.Large)) {
+                Text(stringResource(if (detailsOnly) Res.string.detail_settings_title else Res.string.catalog_display_title),
+                    style = MaterialTheme.typography.titleLarge)
+                EviloSettingsGroup(stringResource(Res.string.detail_settings_scope), color = EviloSheetAppearance.groupColor) {
+                    Surface(color = EviloSheetAppearance.groupColor) {
+                        EviloSettingContent(EviloIcons.Tune, stringResource(Res.string.catalog_display_global),
+                            stringResource(if (global) Res.string.catalog_display_global_hint else Res.string.catalog_display_plugin_hint)) {
+                            Switch(global, onCheckedChange = {
+                                onIntent(CatalogDisplaySettingsIntent.UseGlobal(installationKey, it))
+                            }, enabled = enabled)
+                        }
+                    }
+                }
+                if (!detailsOnly) {
+                    EviloSettingsGroup(stringResource(Res.string.catalog_display_layout), color = EviloSheetAppearance.groupColor) {
+                        CatalogSettingsChoices {
+                            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
+                                CatalogLayout.entries.forEach { layout ->
+                                    FilterChip(settings.layout == layout, { update(settings.copy(layout = layout)) }, enabled = enabled,
+                                        label = { Text(stringResource(if (layout == CatalogLayout.GRID) Res.string.catalog_display_grid else Res.string.catalog_display_list)) })
+                                }
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(horizontal = EviloSpacing.Large), color = MaterialTheme.colorScheme.outlineVariant)
+                        CatalogSettingsChoices {
+                            Text(stringResource(Res.string.catalog_display_columns), style = MaterialTheme.typography.titleSmall)
+                            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
+                                listOf(2, 3).forEach { count ->
+                                    FilterChip(settings.columns == count, { update(settings.copy(columns = count)) },
+                                        enabled = enabled && settings.layout == CatalogLayout.GRID,
+                                        label = { Text(stringResource(Res.string.catalog_display_column_count, count)) })
+                                }
+                            }
+                        }
+                    }
+                    EviloSettingsGroup(stringResource(Res.string.catalog_display_preload), color = EviloSheetAppearance.groupColor) {
+                        CatalogSettingsChoices {
+                            Text(stringResource(Res.string.catalog_display_preload_hint), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
+                                listOf(0, 2, 4).forEach { count ->
+                                    FilterChip(settings.preloadCovers == count, { update(settings.copy(preloadCovers = count)) }, enabled = enabled,
+                                        label = { Text(if (count == 0) stringResource(Res.string.catalog_display_preload_off)
+                                            else stringResource(Res.string.catalog_display_preload_count, count)) })
+                                }
+                            }
+                        }
+                    }
+                }
+                EviloSettingsGroup(stringResource(Res.string.detail_settings_header), color = EviloSheetAppearance.groupColor) {
+                    CatalogSettingsChoices {
+                        Text(stringResource(Res.string.detail_settings_header_hint), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
+                            DetailHeaderMode.entries.forEach { mode ->
+                                FilterChip(settings.detailHeaderMode == mode, { update(settings.copy(detailHeaderMode = mode)) }, enabled = enabled,
+                                    label = { Text(stringResource(if (mode == DetailHeaderMode.FULL_WIDTH)
+                                        Res.string.detail_settings_full_width else Res.string.detail_settings_compact)) })
+                            }
+                        }
+                    }
+                }
+                state.error?.let { error ->
+                    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.errorContainer) {
+                        Column(Modifier.padding(EviloSpacing.Medium)) {
+                            Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                            TextButton(onClick = { onIntent(CatalogDisplaySettingsIntent.Reload) }, enabled = !state.saving) {
+                                Text(stringResource(Res.string.source_retry))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatalogSettingsChoices(content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(EviloSpacing.Large), verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
+        content()
+    }
+}

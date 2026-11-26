@@ -233,6 +233,154 @@ class AppPluginControllerTest {
     }
 
     @Test
+    fun mountedSessionLeasesDelayNavigationCloseUntilTheLastPageDisposes() = runTest {
+        val fixture = RepositoryFixture(pluginCatalog())
+        fixture.initialize()
+        val listing = fixture.repository.state.value.listings.single()
+        val session = TestPluginSession(listing.plugin.descriptor(listing.plugin.latestRelease))
+        val controller = AppPluginController(fixture.repository, PluginSessionConnector { _, _, _, _ -> session }, this)
+        try {
+            controller.install(listing, listing.plugin.latestRelease, openAfterInstall = true)
+            controller.awaitIdle()
+            val first = controller.retainSession(session)
+            val second = controller.retainSession(session)
+            assertSame(session, controller.state.value.active?.session)
+            controller.closeActive()
+            controller.awaitIdle()
+            assertNull(controller.state.value.active)
+            assertEquals(0, session.closeCalls)
+            assertEquals("https://images.example/page", first.approveImageRequest("https://images.example/page", emptyMap()).url)
+            first.close()
+            first.close()
+            assertEquals(0, session.closeCalls)
+            second.close()
+            assertEquals(1, session.closeCalls)
+            controller.close()
+            assertEquals(1, session.closeCalls)
+        } finally { controller.close(); fixture.transport.close() }
+    }
+
+    @Test
+    fun closingAMountedLeaseDoesNotCloseTheStillActiveOwner() = runTest {
+        val fixture = RepositoryFixture(pluginCatalog())
+        fixture.initialize()
+        val listing = fixture.repository.state.value.listings.single()
+        val session = TestPluginSession(listing.plugin.descriptor(listing.plugin.latestRelease))
+        val controller = AppPluginController(fixture.repository, PluginSessionConnector { _, _, _, _ -> session }, this)
+        try {
+            controller.install(listing, listing.plugin.latestRelease, openAfterInstall = true)
+            controller.awaitIdle()
+            controller.retainSession(session).close()
+            assertEquals(0, session.closeCalls)
+            val replacementMount = controller.retainSession(session)
+            controller.closeActive()
+            controller.awaitIdle()
+            assertEquals(0, session.closeCalls)
+            replacementMount.close()
+            assertEquals(1, session.closeCalls)
+        } finally { controller.close(); fixture.transport.close() }
+    }
+
+    @Test
+    fun shutdownForcesDetachedAndActiveSessionsDespiteOutstandingLeases() = runTest {
+        val fixture = RepositoryFixture(pluginCatalog())
+        fixture.initialize()
+        val listing = fixture.repository.state.value.listings.single()
+        val acquired = mutableListOf<TestPluginSession>()
+        val controller = AppPluginController(fixture.repository, PluginSessionConnector { plugin, release, _, _ ->
+            TestPluginSession(plugin.descriptor(release)).also { acquired += it }
+        }, this)
+        try {
+            controller.install(listing, listing.plugin.latestRelease, openAfterInstall = true)
+            controller.awaitIdle()
+            val old = controller.retainSession(acquired.single())
+            controller.open(fixture.repository.state.value.installed.single())
+            controller.awaitIdle()
+            val current = controller.retainSession(acquired.last())
+            assertEquals(0, acquired.first().closeCalls)
+            controller.close()
+            assertEquals(listOf(1, 1), acquired.map { it.closeCalls })
+            old.close(); current.close()
+            assertEquals(listOf(1, 1), acquired.map { it.closeCalls })
+        } finally { controller.close(); fixture.transport.close() }
+    }
+
+    @Test
+    fun mountedLeasePreservesConfigurationAndCredentialTraits() = runTest {
+        val fixture = RepositoryFixture(pluginCatalog())
+        fixture.initialize()
+        val listing = fixture.repository.state.value.listings.single()
+        val original = TestPluginSession(listing.plugin.descriptor(listing.plugin.latestRelease))
+        val reference = crow.evilo.plugin.api.PluginCredentialReference("session-only")
+        var revoked = false
+        val configurable = object : crow.evilo.feature.reader.ConfigurableMediaSourceSession, MediaSourceSession by original {
+            override val configuration = crow.evilo.plugin.api.PluginConfiguration()
+            override fun grantCredential(actionId: String, accountId: String, secret: String) = reference
+            override fun revokeCredential(reference: crow.evilo.plugin.api.PluginCredentialReference) { revoked = true }
+        }
+        val controller = AppPluginController(fixture.repository, PluginSessionConnector { _, _, _, _ -> configurable }, this)
+        try {
+            controller.install(listing, listing.plugin.latestRelease, openAfterInstall = true)
+            controller.awaitIdle()
+            val lease = kotlin.test.assertIs<crow.evilo.feature.reader.ConfigurableMediaSourceSession>(controller.retainSession(configurable))
+            assertSame(configurable.configuration, lease.configuration)
+            assertSame(reference, lease.grantCredential("action", "account", "fixture"))
+            controller.closeActive()
+            controller.awaitIdle()
+            lease.revokeCredential(reference)
+            assertTrue(revoked)
+            assertEquals(0, original.closeCalls)
+            lease.close()
+            assertEquals(1, original.closeCalls)
+        } finally { controller.close(); fixture.transport.close() }
+    }
+
+    @Test
+    fun destructiveInstallationChangesCloseDetachedLeasesImmediately() = runTest {
+        val fixture = RepositoryFixture(pluginCatalog())
+        fixture.initialize()
+        val listing = fixture.repository.state.value.listings.single()
+        val session = TestPluginSession(listing.plugin.descriptor(listing.plugin.latestRelease))
+        val controller = AppPluginController(fixture.repository, PluginSessionConnector { _, _, _, _ -> session }, this)
+        try {
+            controller.install(listing, listing.plugin.latestRelease, openAfterInstall = true)
+            controller.awaitIdle()
+            val lease = controller.retainSession(session)
+            controller.closeActive()
+            controller.awaitIdle()
+            controller.closeSessions(setOf(listing.key))
+            assertEquals(1, session.closeCalls)
+            kotlin.test.assertFailsWith<crow.evilo.feature.reader.PluginSessionClosedException> {
+                lease.approveImageRequest("https://images.example/page", emptyMap())
+            }
+            lease.close()
+            assertEquals(1, session.closeCalls)
+        } finally { controller.close(); fixture.transport.close() }
+    }
+
+    @Test
+    fun shutdownAttemptsOtherSessionsAfterADetachedCloseFails() = runTest {
+        val fixture = RepositoryFixture(pluginCatalog())
+        fixture.initialize()
+        val listing = fixture.repository.state.value.listings.single()
+        val acquired = mutableListOf<TestPluginSession>()
+        val controller = AppPluginController(fixture.repository, PluginSessionConnector { plugin, release, _, _ ->
+            TestPluginSession(plugin.descriptor(release), if (acquired.isEmpty()) IllegalStateException("Close failed.") else null)
+                .also { acquired += it }
+        }, this)
+        try {
+            controller.install(listing, listing.plugin.latestRelease, openAfterInstall = true)
+            controller.awaitIdle()
+            controller.retainSession(acquired.single())
+            controller.open(fixture.repository.state.value.installed.single())
+            controller.awaitIdle()
+            try { controller.close(); kotlin.test.fail("The close failure must be reported.") }
+            catch (failure: IllegalStateException) { assertEquals("Close failed.", failure.message) }
+            assertEquals(listOf(1, 1), acquired.map { it.closeCalls })
+        } finally { controller.close(); fixture.transport.close() }
+    }
+
+    @Test
     fun cancellationClosesALateAcquiredSessionWithoutRecordingOrPublishingIt() = runTest {
         val fixture = RepositoryFixture(pluginCatalog())
         fixture.initialize()

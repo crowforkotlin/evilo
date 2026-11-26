@@ -27,7 +27,7 @@ internal actual fun platformSupportsDynamicColors(): Boolean = Build.VERSION.SDK
 
 @Suppress("DEPRECATION")
 @Composable
-internal actual fun platformThemeApplied(dark: Boolean) {
+internal actual fun platformThemeApplied(dark: Boolean, statusBarDark: Boolean) {
     if (LocalInspectionMode.current) return
     val activity = LocalContext.current.themeActivity() ?: return
     SideEffect {
@@ -40,14 +40,16 @@ internal actual fun platformThemeApplied(dark: Boolean) {
             window.isNavigationBarContrastEnforced = false
         }
         if (Build.VERSION.SDK_INT >= 30) {
-            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            window.insetsController?.setSystemBarsAppearance(if (dark) 0 else mask, mask)
+            val status = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+            val navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            val appearance = (if (statusBarDark) 0 else status) or (if (dark) 0 else navigation)
+            window.insetsController?.setSystemBarsAppearance(appearance, status or navigation)
         } else {
-            val mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
-                (if (Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
-            val flags = window.decorView.systemUiVisibility
-            window.decorView.systemUiVisibility = if (dark) flags and mask.inv() else flags or mask
+            val status = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            val navigation = if (Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
+            val flags = window.decorView.systemUiVisibility and (status or navigation).inv()
+            window.decorView.systemUiVisibility = flags or (if (statusBarDark) 0 else status) or
+                (if (dark) 0 else navigation)
         }
     }
 }

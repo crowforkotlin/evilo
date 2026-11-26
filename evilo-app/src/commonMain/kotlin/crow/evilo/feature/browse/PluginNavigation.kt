@@ -58,6 +58,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import crow.evilo.app.resources.*
 import crow.evilo.model.MediaKind
 import crow.evilo.plugin.catalog.PluginRepositoryState
@@ -134,9 +135,9 @@ internal fun CompactHomeNavigation(
             Modifier.fillMaxWidth().windowInsetsPadding(insets),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            ContentTypeButton(kind, selector.kind, onKind, selector.shape)
+            ContentTypeButton(kind, kind, onKind, selector.shape)
             EviloAnimatedText(
-                mediaKindLabel(selector.kind),
+                mediaKindLabel(kind),
                 Modifier.width(EviloLayout.NavigationCenterSlot)
                     .padding(top = EviloLayout.NavigationLabelOffset - EviloLayout.ContentSelectorSize,
                         bottom = EviloSpacing.Small),
@@ -166,8 +167,8 @@ internal fun ExpandedHomeNavigation(
     ) {
         Text("evilo", Modifier.padding(top = EviloSpacing.ExtraLarge, bottom = EviloSpacing.Section),
             style = MaterialTheme.typography.titleMedium, color = colors.primary)
-        ContentTypeButton(kind, selector.kind, onKind, selector.shape)
-        EviloAnimatedText(mediaKindLabel(selector.kind), Modifier.padding(top = EviloSpacing.Small),
+        ContentTypeButton(kind, kind, onKind, selector.shape)
+        EviloAnimatedText(mediaKindLabel(kind), Modifier.padding(top = EviloSpacing.Small),
             style = MaterialTheme.typography.labelMedium, color = colors.primary,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(EviloSpacing.Section))
@@ -175,7 +176,7 @@ internal fun ExpandedHomeNavigation(
             NavigationRailItem(
                 selected = destination == tab,
                 onClick = { if (pageActive && destination != tab) onDestination(tab) },
-                    enabled = pageActive,
+                enabled = pageActive,
                 icon = { EviloAnimatedIcon(destinationIcon(tab), null) },
                 label = { EviloAnimatedText(destinationLabel(tab), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 colors = NavigationRailItemDefaults.colors(
@@ -221,7 +222,6 @@ internal fun contentSelectorMorphTarget(kind: MediaKind): Float = when (kind) {
 }
 
 private class ContentSelectorMorph(initialKind: MediaKind) {
-    var kind by mutableStateOf(initialKind)
     val animation = Animatable(contentSelectorMorphTarget(initialKind))
     val shape: Shape = EviloContentSelectorShape { animation.value }
 }
@@ -232,10 +232,8 @@ private fun rememberContentSelectorMorph(kind: MediaKind): ContentSelectorMorph 
     val morph = remember { ContentSelectorMorph(kind) }
     val pageActive = LocalEviloPageActive.current
     LaunchedEffect(kind, pageActive) {
-        // Selection is published only after SheetState.hide() completes. Waiting for
-        // the dialog window to return focus adds another platform scheduling barrier.
-        // Publish the icon/label target and start the shared outline/notch together.
-        morph.kind = kind
+        // Icon/label read the committed presentation target directly in composition.
+        // Only the outline/notch needs this coroutine; never wait for window focus.
         if (!pageActive) morph.animation.snapTo(target)
         else morph.animation.animateTo(target, EviloMotion.replacementSpec())
     }
@@ -256,7 +254,12 @@ internal fun ContentTypeSheet(state: PluginRepositoryState, installedCounts: Map
     val selectionEnabled by rememberUpdatedState(enabled)
     val dismiss by rememberUpdatedState(onDismiss)
     MaterialTheme(motionScheme = EviloMotion.SheetScheme) {
-        ModalBottomSheet(onDismissRequest = { if (pendingKind == null) dismiss() }, containerColor = colors.surface,
+        ModalBottomSheet(onDismissRequest = { if (pendingKind == null) dismiss() },
+            containerColor = crow.evilo.ui.EviloSheetAppearance.containerColor,
+            contentColor = crow.evilo.ui.EviloSheetAppearance.contentColor,
+            scrimColor = crow.evilo.ui.EviloSheetAppearance.scrimColor,
+            dragHandle = { crow.evilo.ui.EviloSheetAppearance.DragHandle() },
+            tonalElevation = 0.dp,
             sheetState = sheetState, sheetMaxWidth = EviloLayout.SheetMaxWidth,
             sheetGesturesEnabled = pendingKind == null,
             properties = eviloSheetProperties(
@@ -279,7 +282,8 @@ internal fun ContentTypeSheet(state: PluginRepositoryState, installedCounts: Map
                         kinds.forEach { kind ->
                             val active = state.selectedKind == kind
                             val count = installedCounts[kind] ?: 0
-                            val container by animateColorAsState(if (active) colors.primaryContainer else colors.surfaceContainerLow,
+                            val container by animateColorAsState(if (active) colors.primaryContainer.copy(alpha = 0.65f)
+                                else crow.evilo.ui.EviloSheetAppearance.groupColor,
                                 EviloMotion.componentSpec(), label = "kind-container")
                             val contentColor by animateColorAsState(if (active) colors.onPrimaryContainer else colors.onSurface,
                                 EviloMotion.componentSpec(), label = "kind-content")

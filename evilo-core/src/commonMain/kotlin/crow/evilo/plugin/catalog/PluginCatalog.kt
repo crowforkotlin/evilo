@@ -37,6 +37,7 @@ data class PluginRelease(
     val maximumHostVersionCode: Long? = null,
     val signing: PluginSigningIdentity? = null,
     val manifestSha256: String? = null,
+    val protocol: crow.evilo.plugin.api.ProtocolRequirement = crow.evilo.plugin.api.ProtocolRequirement(),
 )
 
 @Serializable

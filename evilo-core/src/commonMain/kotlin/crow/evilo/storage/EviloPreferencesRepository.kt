@@ -6,6 +6,8 @@ import crow.evilo.appearance.AppearanceSettings
 import crow.evilo.appearance.AppearanceSettingsRepository
 import crow.evilo.feature.reader.ReaderSettings
 import crow.evilo.feature.reader.ReaderSettingsRepository
+import crow.evilo.feature.reader.CatalogDisplayPreferences
+import crow.evilo.feature.reader.CatalogDisplaySettingsRepository
 import crow.evilo.search.SearchHistory
 import crow.evilo.search.SearchHistoryLimits
 import crow.evilo.search.SearchHistoryRepository
@@ -20,7 +22,44 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class EviloPreferencesRepository(private val dataStore: DataStore<EviloPreferences>) :
-    AppearanceSettingsRepository, ReaderSettingsRepository, SearchHistoryRepository {
+    AppearanceSettingsRepository, ReaderSettingsRepository, SearchHistoryRepository, CatalogDisplaySettingsRepository,
+    crow.evilo.feature.reader.ImageSettingsRepository, crow.evilo.feature.reader.ReaderGuideRepository,
+    crow.evilo.feature.reader.ReaderReadingProgressRepository, crow.evilo.feature.reader.ReaderWorkSettingsRepository {
+    override val imageSettings = dataStore.data.map { it.imageSettings }.distinctUntilChanged()
+    override suspend fun setImageSettings(settings: crow.evilo.feature.reader.ImageSettings) {
+        require(settings.isValid())
+        dataStore.updateData { it.copy(imageSettings = settings) }
+    }
+    override val readerGuide = dataStore.data.map { it.readerGuide }.distinctUntilChanged()
+    override suspend fun completeReaderGuide(version: Int) {
+        require(version in 1..1000)
+        dataStore.updateData { it.copy(readerGuide = crow.evilo.feature.reader.ReaderGuideState(maxOf(it.readerGuide.completedVersion, version))) }
+    }
+    override val readerPositions = dataStore.data.map { it.readerPositions }.distinctUntilChanged()
+    override suspend fun saveReaderProgress(progress: crow.evilo.feature.reader.ReaderReadingProgress) {
+        dataStore.updateData { it.copy(readerPositions = crow.evilo.feature.reader.ReaderProgressLimits.save(it.readerPositions, progress)) }
+    }
+    override val readerWorkOverrides = dataStore.data.map { it.readerWorkOverrides }.distinctUntilChanged()
+    override suspend fun setReaderWorkOverride(override: crow.evilo.feature.reader.ReaderWorkOverride) {
+        dataStore.updateData { it.copy(readerWorkOverrides = crow.evilo.feature.reader.ReaderWorkOverrideLimits.save(it.readerWorkOverrides, override)) }
+    }
+    override suspend fun clearReaderWorkOverride(work: crow.evilo.feature.reader.ReaderWorkKey) {
+        dataStore.updateData { it.copy(readerWorkOverrides = it.readerWorkOverrides.filterNot { value -> value.work == work }) }
+    }
+
+    override val catalogDisplayPreferences = dataStore.data.map {
+        CatalogDisplayPreferences(it.catalogDisplaySettings, it.catalogDisplayOverrides)
+    }.distinctUntilChanged()
+
+    override suspend fun updateCatalogDisplayPreferences(update: (CatalogDisplayPreferences) -> CatalogDisplayPreferences): CatalogDisplayPreferences {
+        val saved = dataStore.updateData { current ->
+            val next = update(CatalogDisplayPreferences(current.catalogDisplaySettings, current.catalogDisplayOverrides))
+            require(validCatalogDisplayPreferences(next.global, next.overrides)) { "Invalid catalog display preferences." }
+            current.copy(catalogDisplaySettings = next.global, catalogDisplayOverrides = next.overrides)
+        }
+        return CatalogDisplayPreferences(saved.catalogDisplaySettings, saved.catalogDisplayOverrides)
+    }
+
     override val appearanceSettings = dataStore.data.map {
         AppearanceSettings(it.themeMode, it.themePreset, it.customThemeColors, it.pageTransition)
     }.distinctUntilChanged()
@@ -59,6 +98,19 @@ class EviloPreferencesRepository(private val dataStore: DataStore<EviloPreferenc
 
     suspend fun currentSettings(): EviloSettings = settings.first()
 
+    /** Read all font fields from a single DataStore snapshot. */
+    suspend fun currentFontPreferences(): EviloPreferences = dataStore.data.first()
+
+    /** Commit the validated manifest, lock and detached signatures in one transaction. */
+    suspend fun saveFontCatalog(manifest: String, lock: String, manifestSignature: String, lockSignature: String) {
+        dataStore.updateData { current ->
+            current.copy(fontManifest = manifest, fontLock = lock,
+                fontManifestSignature = manifestSignature, fontLockSignature = lockSignature).also {
+                require(validFontCache(it)) { "Invalid font cache metadata." }
+            }
+        }
+    }
+
     suspend fun selectKind(kind: MediaKind) {
         dataStore.updateData { it.copy(selectedKind = kind) }
     }
@@ -95,16 +147,19 @@ class EviloPreferencesRepository(private val dataStore: DataStore<EviloPreferenc
         }
     }
 
-    suspend fun selectFont(id: String) {
-        require(validFontPreferences(id, emptyMap())) { "Invalid font ID." }
-        dataStore.updateData { it.copy(selectedFontId = id) }
+    suspend fun selectFont(id: String, metadata: String = "") {
+        require(validFontPreferences(id, emptyMap()) && metadata.length <= 32 * 1024) { "Invalid font selection." }
+        dataStore.updateData { it.copy(selectedFontId = id, selectedFontMetadata = metadata) }
     }
 
-    suspend fun recordDownloadedFont(id: String, digest: String) {
+    suspend fun recordDownloadedFont(id: String, digest: String, metadata: String = "") {
         dataStore.updateData { current ->
             val next = current.downloadedFontDigests + (id to digest)
             require(validFontPreferences(current.selectedFontId, next)) { "Invalid font digest." }
-            current.copy(downloadedFontDigests = next)
+            current.copy(downloadedFontDigests = next,
+                downloadedFontMetadata = current.downloadedFontMetadata + (id to metadata)).also {
+                require(validFontCache(it)) { "Invalid downloaded font metadata." }
+            }
         }
     }
 

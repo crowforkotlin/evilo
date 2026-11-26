@@ -1,0 +1,22 @@
+<resources>
+    <string name="reader_experience_seek">阅读位置</string>
+    <string name="reader_experience_preview">预览：%1$s</string>
+    <string name="reader_experience_preview_loading">正在加载预览…</string>
+    <string name="reader_experience_preview_missing">暂无图片</string>
+    <string name="reader_experience_preview_unavailable">预览不可用</string>
+    <string name="reader_experience_preview_text">文本区块</string>
+    <string name="reader_experience_preview_stream">外部视频</string>
+    <string name="reader_experience_mode">阅读模式</string>
+    <string name="reader_experience_continuous_hint">连续滚动查看图片页或文本区块。</string>
+    <string name="reader_experience_paged_hint">每次滑动切换一页图片或一个文本区块。</string>
+    <string name="reader_experience_fit_page_hint">完整显示图片，不裁剪内容。</string>
+    <string name="reader_experience_fit_width_hint">图片填满阅读宽度，较长图片可上下滚动查看。</string>
+    <string name="reader_experience_indicator_title">页码指示</string>
+    <string name="reader_experience_indicator_hint">隐藏控制栏时显示当前页码或区块位置。</string>
+    <string name="reader_experience_text_size">字号</string>
+    <string name="reader_experience_line_height">行高</string>
+    <string name="reader_experience_margin">左右边距</string>
+    <string name="reader_experience_value_sp">%1$d sp</string>
+    <string name="reader_experience_value_percent">%1$d%%</string>
+    <string name="reader_experience_value_dp">%1$d dp</string>
+</resources>

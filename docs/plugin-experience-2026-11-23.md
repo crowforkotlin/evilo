@@ -67,7 +67,11 @@ are unavailable. Existing `adjustResize` and common IME insets remain; edge-to-e
 system bars and keyboard avoidance are separate concerns. OEM sheet/system-bar
 appearance has not been observed for this change.
 
-## Downloaded fonts
+## Downloaded fonts — historical 2026-11-23 baseline
+
+The bullets in this section record the earlier implementation. Current signed font
+catalogue/lock handling, 32 MiB limit, four assets, redirect-query repair and authorized
+HTTP observations are recorded in [the 2026-11-24 implementation record](plan-implementation-2026-11-24.md#authorized-gitee-font-observations).
 
 - SYSTEM DEFAULT is the initial selection and uses `FontFamily.Default`; startup
   does not preload or download the historical bundled face.
@@ -187,6 +191,172 @@ appearance has not been observed for this change.
 - No app run, screenshot, interface request, build, test, or validation command was
   performed for this follow-up. Pager visuals, shared bounds, navigation timing,
   and provider responses are not runtime-verified.
+
+## Catalogue controls and tab-style motion follow-up
+
+- Ordinary page navigation now shares the Browse/More tab movement: equal 20dp
+  entering/exiting offsets and the same non-overshooting 460ms slide/crossfade.
+  Back reverses direction. Predictive Back seeks that timeline without a second
+  scale/rounded-window transform; shared-cover bounds remain enabled.
+- Theme cards distinguish applied presets with opacity, and the viewport fades
+  at both horizontal edges. Capsule indicators read continuous pager position,
+  including during a drag; circular arrows have a thicker stroke and less spacing
+  separates the indicator from the pager.
+- Android Browse no longer attaches `imeNestedScroll()` to the plugin list. That
+  connection could reveal a keyboard during a scroll without focusing the search
+  field. Search controls now target the actual TextField through a separate modifier.
+- Media-type selection publishes sheet dismissal, the pending displayed kind, and
+  its cached Browse projection together before saving preferences. FAB icon/label
+  observe that kind directly. Source-catalogue display also uses the pending kind;
+  type-only updates do not recompute all four cached Browse projections. Background
+  release-block preparation remains intact, and open/approval stays disabled until
+  persisted kind and prepared entries agree. Failure restores the persisted choice.
+  No fixed wait was added or claimed to remove a measured device delay.
+- App bars, including painted status padding and reader chrome, use the same
+  `surfaceContainer` role as bottom navigation. Theme and dark-mode resolution remain
+  unchanged; this does not change platform permission or inset ownership.
+- Connected catalogues omit the loaded-work count and open their search editor from
+  the app-bar icon or floating Search action. The TextField receives focus; closing
+  the editor releases focus and hides the keyboard. Query/history, local filters,
+  grid position, and the top/previous-position double-tap target use saveable state.
+- The translucent floating card shows the last loaded source page, local filters,
+  and Search. It hides while scrolling toward later results and returns on reverse
+  scrolling or at the top. Double-tapping the page label toggles top/retained item
+  position; long press explains the action. There is no invented total source-page
+  count. Author/keyword filtering and title ordering apply only to loaded data.
+- The shared works-card/floating-control treatment uses a theme-colored translucent
+  surface and a soft highlight, not captured background blur or platform liquid glass.
+  Vertical masks fade list edges without painting an unrelated opaque strip. Titles
+  reserve two centered lines and authors one line with ellipsis; long press opens
+  selectable full text. Real source error/loading/retry/pagination footer remains.
+- The CopyManga failure has a concrete legacy input: details metadata can contain
+  `free_type` as an object, while provider release `1.0.0` parsed it using `LenientInt`.
+  Its chapter discovery parses details before requesting chapter lists, so this
+  field can raise `Expected a CopyManga primitive value.` before chapter HTTP starts.
+  The separate provider repository already contains commit `a83c5a9`, preserving
+  that field as `JsonElement`; its local catalogue still lists the older release.
+  No provider package was built, replaced, signed, or published here. The installed
+  device version and response were not inspected; other inputs may fail separately.
+- No build, test, application run, screenshot, API request, or validation command
+  was performed for this follow-up. Source-level timing changes are not a measured
+  frame-time improvement.
+
+## Reader and presentation corrections — 2026-11-24
+
+- Reader progress dragging composes one thumb-anchored preview at a time. The
+  selected image uses the approved session loader with a 384x576 decode cap and
+  disabled thumbnail caching; text/streams show placeholders. Release navigates,
+  cancellation clears the target. Reader settings use compact MD3 mode/fit controls,
+  direction menu, background choices, and unit-labeled text sliders inspired by
+  the read-only MangaX reader chrome.
+- Catalogue titles now reserve a two-line slot while centering actual one-line
+  text vertically; authors reserve one line. The translucent surface paints its
+  rounded full outline rather than a rectangular highlight child. Catalogue covers
+  are shorter 4:5 portraits or 16:9 video frames; compact list covers are bounded.
+- The catalogue toolbar owns one settings gear, not duplicate Search/Close actions.
+  The floating controls appear only after nonempty works and a positive source page
+  have loaded. Empty/error results retain a Search action outside the absent floater.
+  Filter controls use grouped sort chips, fields, and fixed header/footer actions.
+  Request failures show their saved detail in a labeled error surface beside Retry.
+- Typed catalogue display preferences append Protobuf fields 16/17, retaining
+  existing fields (including independently added font-lock field 18). Defaults are
+  two-column grid and no cover lookahead. The sheet offers two/three columns, list,
+  and bounded off/two/four cover lookahead. Global settings apply to installations
+  without an override; switching off global creates a source-qualified override.
+  Preloading requests only subsequent loaded covers, sequentially, through approved
+  session requests; it never fetches work details or remote catalogue pages.
+- Ten portable palette enums are appended without renumbering existing entries.
+  Teal remains default; Black/White/Monochrome use achromatic surfaces and other
+  presets have subtle neutral tints. These are app-owned palettes, not copied DMS
+  values. Dynamic color is visible only on Android 12+. Centre-page opacity,
+  layering, and animated settled-page outline are independent of the applied check.
+- Ordinary and predictive navigation both use the home-tab 20dp slide/crossfade.
+  The old fade-only shared-cover branch and persisted-style UI selection are removed.
+  Gesture progress never dispatches Back; cancelled collector jobs restore the
+  mounted page in a bounded non-cancellable section. Commit/cancel duration uses
+  460ms. Existing device reports remain unmeasured here.
+- Settings entrances use short single-line subtitles without terminal punctuation;
+  About stays in More rather than duplicating the settings root. The redundant More
+  security essay entrance is removed; privacy/security retains concise guidance.
+  Publisher approval, signature/digest verification, and network policy are unchanged.
+- AboutLibraries 15.0.4 core and Gradle export are configured from local reference
+  source evidence. Exported definitions merge into shared Compose resources; About
+  opens a local MD3 dependency/license list, not a handwritten list or runtime fetch.
+  Dependency publication/variant resolution and generated resource output are not
+  verified because no build or external dependency request was run.
+- No build, test, validator, app, screenshot, device command, API request, or
+  publication was run for these corrections. Regression sources are not executed.
+
+## Reported catalogue frame and alignment corrections — 2026-11-24
+
+- The supplied device image shows a dark inner band around catalogue metadata and
+  a bright strip across the floating controls. The prior glass helper painted its
+  fill outside a transparent shadow-bearing Surface. It now uses one tinted,
+  zero-shadow Surface with the highlight inside its rounded clip, avoiding shadow
+  ink beneath transparent content. No background capture or blur was introduced.
+- Catalogue metadata slots use minimum line-height space instead of hard heights,
+  retaining centered one-line titles while allowing taller font glyphs to grow.
+  Additional vertical padding separates authors from the card's lower edge.
+- Theme capsules now use the row's existing vertical centre, removing their
+  explicit top alignment and padding that offset them above the arrow centres.
+  This changes alignment only; pager snapping, applied checks, and focus outlines
+  retain their independent behavior.
+- Return handling no longer applies easing twice to predictive completion or
+  changes endpoints when canceling a preview. App-bar/instant Back mount the same
+  return segment; browser-to-home Back and Close belong only to the home transition,
+  while Reader/Details own their nested return. The parent platform handler is
+  disabled on browser routes, stale session/controller/installation callbacks are
+  rejected, and concurrent waiters are reserved once per route. Ordinary animation
+  resolves the adopted destination at execution rather than replaying a stale holder.
+- The local fonts repository now defines schema-v2 manifest plus generated
+  size/hash/weight lock and detached signatures. Font refresh verifies the pinned
+  repository Ed25519 key/domain over the exact document bytes, validates the pair,
+  and saves all four documents in one transaction before publishing an
+  environment-owned catalog. Failure/CORS retains the prior list with retry.
+- Downloaded font revisions are keyed by digest; downloading replacement bytes
+  does not switch an active same-ID family. Explicit Apply persists/activates the
+  selected metadata, and App theme family/weight observe that selected revision.
+  Removed downloaded fonts remain usable; locale/mirror-only changes do not
+  advertise a binary update. The font-only 32 MiB bound accommodates the updated
+  repository's larger files; image/plugin limits remain unchanged.
+- A new unexecuted JVM metadata scene source covers the reserved title slot and
+  an author whose font metrics exceed its nominal line height. It is not rendering
+  evidence for this revision.
+- No application run, new screenshot, build, test, validator, or interface request
+  was performed for these source changes; the screenshot is user-supplied evidence.
+
+## Search, fixed returns, and viewport append — 2026-11-24
+
+- The latest request replaces gesture-driven page previews with one ordinary
+  return transition. Platform flows are consumed without changing page targets;
+  only normal completion dispatches Back. App-bar/system/Escape share the
+  20dp/460ms slide-and-fade. Canceled gestures retain the route and its enter.
+- Theme outline width/color and title color use the continuous center-distance
+  fraction. Arrow ripple clips to the painted 32dp circle while preserving the
+  minimum hit area. The corner fullscreen action fades as the nearest card
+  changes. The root theme grid mounts hidden before its shared slide/fade entrance.
+- Catalogue append watches the last two visible rows and uses the existing
+  source-page controller. Busy/error/end/inactive/search states suppress requests;
+  local author/keyword filtering suppresses automatic append to avoid draining
+  unrelated source results. The existing manual append/Retry actions remain.
+  A page adding no new qualified IDs stops automatic append. Works cards now use
+  a lighter translucent neutral fill and a low-opacity diagonal accent highlight,
+  not the app-bar gray container.
+- Search fill now uses neutral surface roles and a restrained outline. History
+  uses compact badge-like labels with independent minimum touch targets and
+  long-press/accessibility deletion. A drawing-only measured text transfer reaches
+  the editable field before the selected term is submitted; typing/replacement,
+  changed measurements, and inactive/disposed owners cancel stale submissions.
+  Local TextFieldValue preserves cursor/IME composition during owner acknowledgement;
+  renewed focus and external/history replacement place selection at the end.
+- Reader theme now covers chrome, settings sheet, and safe navigation area. A
+  root-owned registration of the existing route flows resolves system-bar mode
+  for the current installation/session/kind only. The home browser spacer/width
+  cap no longer exposes application-colored edges. Reader controls hide on IME;
+  home retains one IME-padding owner, with no duplicate keyboard gap.
+- Added unexecuted source coverage for append thresholds, repeated in-flight
+  append, stale append on Details, explicit Retry after append failure, and
+  overlay entrance state. No rendered/device observations were made.
 
 ## Validation
 

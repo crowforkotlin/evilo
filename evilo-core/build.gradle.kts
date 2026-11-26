@@ -18,6 +18,7 @@ kotlin {
             implementation(libs.androidx.sqlite.async)
             api(libs.koin.core)
             implementation(libs.kotlinx.serialization.protobuf)
+            implementation(libs.kotlinx.serialization.json)
             implementation(libs.okio)
         }
         androidMain.dependencies {

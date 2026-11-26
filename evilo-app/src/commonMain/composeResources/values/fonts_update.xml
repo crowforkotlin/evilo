@@ -1,0 +1,14 @@
+<resources>
+    <string name="fonts_update_refresh">Refresh font catalog</string>
+    <string name="fonts_update_refreshing">Refreshing font catalog…</string>
+    <string name="fonts_update_bundled">Showing the bundled font catalog.</string>
+    <string name="fonts_update_cached">Showing the saved font catalog.</string>
+    <string name="fonts_update_remote">Showing the refreshed font catalog.</string>
+    <string name="fonts_update_refresh_failed">Could not refresh fonts. Retry; your current list is unchanged. %1$s</string>
+    <string name="fonts_update_available">Update · %1$s</string>
+    <string name="fonts_update_download">Download update</string>
+    <string name="fonts_update_keep_applied">Download first, then apply when ready.</string>
+    <string name="fonts_update_ready">Update downloaded. Apply to use it.</string>
+    <string name="fonts_update_removed">Saved font · no longer available to download</string>
+    <string name="fonts_update_pull_hint">Pull down to refresh. Download a font, then tap Apply.</string>
+</resources>

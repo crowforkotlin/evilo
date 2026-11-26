@@ -3,7 +3,13 @@ package crow.evilo.feature.browse
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
@@ -110,7 +116,9 @@ internal fun PluginDetailScreen(state: PluginHomeState, entry: PluginEntry, imag
                     PullToRefreshDefaults.LoadingIndicator(pullState, checking, Modifier.align(Alignment.TopCenter))
                 }
             }) {
-        LazyColumn(Modifier.fillMaxSize().selectableGroup(), contentPadding = PaddingValues(EviloLayout.PagePadding)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(Modifier.widthIn(max = EviloLayout.ReaderMaxWidth).fillMaxSize().selectableGroup(),
+            contentPadding = PaddingValues(EviloLayout.PagePadding)) {
             item(key = "identity") {
                 EviloSettingsGroup(stringResource(Res.string.plugin_details), Modifier.padding(bottom = EviloSpacing.Large)) {
                     Column(Modifier.padding(EviloSpacing.Large), verticalArrangement = Arrangement.spacedBy(EviloSpacing.Medium)) {
@@ -227,9 +235,15 @@ internal fun PluginDetailScreen(state: PluginHomeState, entry: PluginEntry, imag
             }
         }
         }
+        }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Column(Modifier.fillMaxWidth().animateContentSize(EviloMotion.componentSpec()).padding(EviloSpacing.Large),
+        // Paint the whole system-bottom area before insetting the bounded controls.
+        // Home consumes horizontal insets only for this page and owns IME padding once.
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth().windowInsetsPadding(NavigationBarDefaults.windowInsets.only(WindowInsetsSides.Bottom)),
+                contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = EviloLayout.ReaderMaxWidth).fillMaxWidth()
+                .animateContentSize(EviloMotion.componentSpec()).padding(EviloSpacing.Large),
                 verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
                 if (state.connection.installationKey == entry.key && state.connection.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 var showLoadDiagnostics by remember(entry.key) { mutableStateOf(false) }
@@ -272,7 +286,6 @@ internal fun PluginDetailScreen(state: PluginHomeState, entry: PluginEntry, imag
                 }
                 val hasSecondary = installed != null || reviewRelease != null
                 val actions = mutableListOf<@Composable (Modifier) -> Unit>()
-                if (hasPrimary) actions.add(primary)
                 if (canBrowse && reviewRelease != null) actions.add { modifier ->
                     OutlinedButton(onClick = { dispatch(PluginHomeIntent.ReviewRelease(entry.key, reviewRelease.versionCode)) },
                         modifier = modifier, enabled = canInstall) {
@@ -286,6 +299,8 @@ internal fun PluginDetailScreen(state: PluginHomeState, entry: PluginEntry, imag
                         Text(stringResource(Res.string.home_cancel))
                     }
                 }
+                // Keep the primary Browse/Install action at the trailing edge.
+                if (hasPrimary) actions.add(primary)
                 // One width rule for all actions, including updates and cancellation.
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val gapWidth = EviloSpacing.Small * (actions.size - 1).coerceAtLeast(0)
@@ -301,6 +316,7 @@ internal fun PluginDetailScreen(state: PluginHomeState, entry: PluginEntry, imag
                         }
                     }
                 }
+            }
             }
         }
     }

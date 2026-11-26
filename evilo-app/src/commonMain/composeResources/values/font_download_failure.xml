@@ -1,0 +1,5 @@
+<resources>
+    <string name="font_download_failure_diagnostic">Font %1$s failed at request hop %2$d (%3$s, %4$s). Retry; your previous font and catalog are retained. If it repeats, report these details.</string>
+    <string name="font_download_failure_http"> HTTP %1$d.</string>
+    <string name="font_download_failure_timeout"> Timeout: %1$d ms.</string>
+</resources>

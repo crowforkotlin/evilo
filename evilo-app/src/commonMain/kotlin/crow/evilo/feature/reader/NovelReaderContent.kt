@@ -1,0 +1,221 @@
+package crow.evilo.feature.reader
+
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import crow.evilo.app.resources.*
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import org.jetbrains.compose.resources.stringResource
+
+/**
+ * One chapter only. The parent owns chapter navigation, chrome, persistence and image actions.
+ * Existing SDK ordering is text, streams, then images; it has no inline-image anchor model.
+ * Supply already safe content bounds in modifier; text margins are deducted before measuring.
+ */
+@Composable
+internal fun NovelReaderContent(
+    text: String,
+    contentRevision: String,
+    settings: ReaderSettings,
+    fontRevision: String,
+    anchor: NovelReaderAnchor = NovelReaderAnchor(),
+    requestedPage: Int? = null,
+    active: Boolean = true,
+    onPosition: (NovelReaderPosition) -> Unit,
+    onTap: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailingUnitCount: Int = 0,
+    trailingUnit: @Composable (Int) -> Unit = {},
+    userScrollEnabled: Boolean = active,
+) {
+    val normalized = settings.normalized()
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer(cacheSize = 16)
+    val style = MaterialTheme.typography.bodyLarge.copy(fontSize = normalized.textSizeSp.sp,
+        lineHeight = (normalized.textSizeSp * normalized.textLineHeightPercent / 100f).sp,
+        color = MaterialTheme.colorScheme.onBackground)
+    val latestPosition by rememberUpdatedState(onPosition)
+    val latestAnchor by rememberUpdatedState(anchor)
+    var retained by remember(contentRevision) { mutableStateOf(anchor) }
+    var hasRetainedAnchor by remember(contentRevision) { mutableStateOf(false) }
+    var consumedRequest by remember(contentRevision) { mutableStateOf<Int?>(null) }
+    // Null can arrive while pagination is loading; clear consumption outside the ready subtree.
+    LaunchedEffect(requestedPage) { if (requestedPage == null) consumedRequest = null }
+    key(contentRevision, text, fontRevision, style, density.density, density.fontScale, normalized.layout, normalized.direction) {
+    BoxWithConstraints(modifier.fillMaxSize().padding(normalized.textMarginDp.dp)) {
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val gap = with(density) { normalized.paragraphSpacingDp.dp.roundToPx() }
+        key(width, height, gap) {
+        val measure: (String) -> TextLayoutResult = { value ->
+            measurer.measure(value, style = style, constraints = Constraints(maxWidth = width),
+                density = density, layoutDirection = LayoutDirection.Ltr)
+        }
+        // FontFamily/weight live in style; fontRevision also invalidates asynchronous font replacement.
+        val pagination by produceState<NovelPagination?>(null, text, contentRevision, fontRevision,
+            style, width, height, gap, density.density, density.fontScale) {
+            value = null
+            value = if (width <= 0 || width == Constraints.Infinity || height == Constraints.Infinity)
+                NovelPagination(emptyList(), error = true)
+            else paginateNovelText(text, height, gap) { value ->
+                val result = measure(value)
+                List(result.lineCount) { line -> NovelMeasuredLine(result.getLineEnd(line, visibleEnd = false),
+                    result.getLineBottom(line)) }
+            }
+        }
+        val pages = pagination
+        when {
+            pages == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            pages.error -> Text(stringResource(Res.string.novel_layout_unavailable), Modifier.align(Alignment.Center))
+            else -> {
+                val textCount = pages.pages.size
+                val count = textCount + trailingUnitCount.coerceAtLeast(0)
+                if (count == 0) return@BoxWithConstraints
+                val pager = rememberPagerState { count }
+                val list = rememberLazyListState()
+                val paged = normalized.layout == ReaderLayout.PAGED
+                fun anchorPage(value: NovelReaderAnchor): Int = value.trailingUnitIndex?.let {
+                    (textCount + it).coerceIn(0, count - 1)
+                } ?: pages.pageFor(readerTextAnchor(text, value.textCharacter)).coerceIn(0, count - 1)
+                // Freeze reports until restore/repagination positions the actual viewport.
+                var positioned by remember(pages, paged, active) { mutableStateOf(false) }
+                LaunchedEffect(pages, paged, normalized.direction, active) {
+                    positioned = false
+                    if (!active) return@LaunchedEffect
+                    val wantedAnchor = if (hasRetainedAnchor) retained else latestAnchor
+                    val restore = wantedAnchor.copy(textCharacter = readerTextAnchor(text, wantedAnchor.textCharacter),
+                        trailingUnitIndex = wantedAnchor.trailingUnitIndex?.takeIf { trailingUnitCount > 0 }
+                            ?.coerceIn(0, trailingUnitCount - 1))
+                    retained = restore
+                    val wanted = anchorPage(restore)
+                    if (paged) pager.scrollToPage(wanted) else {
+                        val character = restore.textCharacter
+                        val page = if (normalized.direction == ReaderDirection.VERTICAL) pages.pages.getOrNull(wanted) else null
+                        val fragment = page?.fragments?.lastOrNull { it.start <= character }
+                        val offset = if (fragment == null) 0 else {
+                            val result = measure(text.substring(fragment.start, fragment.displayEnd).ifEmpty { " " })
+                            val line = result.getLineForOffset((character - fragment.start).coerceIn(0, result.layoutInput.text.length))
+                            fragment.topPx + result.getLineTop(line).toInt()
+                        }
+                        list.scrollToItem(wanted, offset)
+                    }
+                    hasRetainedAnchor = true
+                    positioned = true
+                }
+                LaunchedEffect(requestedPage, pages, paged, active, positioned) {
+                    if (requestedPage == null) consumedRequest = null
+                    else if (active && positioned && requestedPage != consumedRequest) {
+                        val wanted = requestedPage.coerceIn(0, count - 1)
+                        if (paged) pager.scrollToPage(wanted) else list.scrollToItem(wanted)
+                        consumedRequest = requestedPage
+                    }
+                }
+                LaunchedEffect(pages, paged, active, positioned) {
+                    if (!active || !positioned) return@LaunchedEffect
+                    val restoredAnchor = retained
+                    val restoredPage = anchorPage(restoredAnchor)
+                    var movedFromRestoredPage = false
+                    var firstReport = true
+                    snapshotFlow { if (paged) pager.currentPage to 0 else list.firstVisibleItemIndex to
+                        (if (normalized.direction == ReaderDirection.VERTICAL) list.firstVisibleItemScrollOffset else 0) }
+                        .distinctUntilChanged().collect { (index, scrollOffset) ->
+                            if (index != restoredPage) movedFromRestoredPage = true
+                            val page = pages.pages.getOrNull(index)
+                            val logical = if ((paged || firstReport) && !movedFromRestoredPage && index == restoredPage) restoredAnchor
+                            else if (page == null) NovelReaderAnchor(text.length, index - textCount) else {
+                                val fragment = page.fragments.lastOrNull { it.topPx <= scrollOffset } ?: page.fragments.first()
+                                val result = measure(text.substring(fragment.start, fragment.displayEnd).ifEmpty { " " })
+                                val line = result.getLineForVerticalPosition((scrollOffset - fragment.topPx).coerceAtLeast(0).toFloat())
+                                NovelReaderAnchor(readerTextAnchor(text, fragment.start + result.getLineStart(line)))
+                            }
+                            firstReport = false
+                            retained = logical
+                            latestPosition(NovelReaderPosition(index, count, logical))
+                        }
+                }
+                val pageContent: @Composable (Int) -> Unit = { index ->
+                    val page = pages.pages.getOrNull(index)
+                    if (page == null) trailingUnit(index - textCount)
+                    else NovelTextPageContent(text, page, style, height,
+                        Modifier.fillMaxWidth().height(with(density) { height.toDp() })
+                            .pointerInput(active, onTap) { detectTapGestures(onTap = { if (active) onTap() }) })
+                }
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    when {
+                        !paged && normalized.direction != ReaderDirection.VERTICAL -> LazyRow(state = list,
+                            modifier = Modifier.fillMaxSize(), userScrollEnabled = active && userScrollEnabled,
+                            reverseLayout = normalized.direction == ReaderDirection.RIGHT_TO_LEFT) {
+                            items(count, key = { it }) {
+                                Box(Modifier.fillParentMaxWidth().fillParentMaxHeight()) { pageContent(it) }
+                            }
+                        }
+                        !paged -> LazyColumn(state = list, modifier = Modifier.fillMaxSize(), userScrollEnabled = active && userScrollEnabled) {
+                            items(count, key = { it }) { pageContent(it) }
+                        }
+                        normalized.direction == ReaderDirection.VERTICAL -> VerticalPager(state = pager,
+                            modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 0, userScrollEnabled = active && userScrollEnabled) { pageContent(it) }
+                        else -> HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(),
+                            reverseLayout = normalized.direction == ReaderDirection.RIGHT_TO_LEFT,
+                            beyondViewportPageCount = 0, userScrollEnabled = active && userScrollEnabled) { pageContent(it) }
+                    }
+                }
+            }
+        }
+    }
+    }
+    }
+}
+
+@Composable
+private fun NovelTextPageContent(text: String, page: NovelTextPage, style: TextStyle, heightPx: Int, modifier: Modifier) {
+    val density = LocalDensity.current
+    SelectionContainer(modifier) {
+        Box(Modifier.fillMaxWidth().height(with(density) { heightPx.toDp() })) {
+            page.fragments.forEach { fragment ->
+                BasicText(text.substring(fragment.start, fragment.displayEnd).ifEmpty { " " }, style = style,
+                    modifier = Modifier.fillMaxWidth().offset { IntOffset(0, fragment.topPx) })
+            }
+        }
+    }
+}

@@ -1,0 +1,5 @@
+<resources>
+    <string name="font_download_failure_diagnostic">字体%1$s在第 %2$d 个请求处失败（%3$s，%4$s）。请重试；原有字体与目录保持不变。若仍失败，请报告这些信息。</string>
+    <string name="font_download_failure_http"> HTTP %1$d。</string>
+    <string name="font_download_failure_timeout"> 超时限制：%1$d 毫秒。</string>
+</resources>

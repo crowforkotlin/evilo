@@ -76,7 +76,8 @@ class MainActivity : ComponentActivity() {
         }
         // Keep manifest adjustResize: common home owns the only activity IME padding.
         // The root gate is registered before Compose's nested handlers, so sheets
-        // and reader/detail routes retain precedence. Common home disables it for IME.
+        // and reader/detail routes retain precedence. The IME handles its own Back;
+        // application callbacks stay registered during keyboard dismissal.
         onBackPressedDispatcher.addCallback(this, rootBackCallback)
         localNetworkPermissionHandled = savedInstanceState?.getBoolean(PERMISSION_HANDLED) ?: false
         localNetworkPermissionPending = savedInstanceState?.getBoolean(PERMISSION_PENDING) ?: false
@@ -94,6 +95,12 @@ class MainActivity : ComponentActivity() {
             localNetworkPermissionPending = true
             localNetworkPermission.launch(LOCAL_NETWORK_PERMISSION)
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        // Forward handled rotation/size changes to Compose's configuration and viewport observers.
+        // Never call setContent/onCreate here: their disposal closes App's environment and sessions.
+        super.onConfigurationChanged(newConfig)
     }
 
     override fun onResume() {

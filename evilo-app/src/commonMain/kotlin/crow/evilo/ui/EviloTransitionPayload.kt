@@ -32,17 +32,4 @@ internal class EviloTransitionPayloadCache<T>(initialValue: T, private val conte
         current.update(value)
         return current
     }
-
-    /** Reuse a mounted outgoing holder instead of replacing its saveable content. */
-    fun backTarget(value: T): EviloTransitionPayload<T> {
-        val key = contentKey(value)
-        return current.takeIf { it.key == key } ?: previous?.takeIf { it.key == key }
-            ?: EviloTransitionPayload(value, key)
-    }
-
-    /** Keep the preview destination mounted when the store publishes the completed Back. */
-    fun adopt(target: EviloTransitionPayload<T>) {
-        if (current !== target) previous = current
-        current = target
-    }
 }

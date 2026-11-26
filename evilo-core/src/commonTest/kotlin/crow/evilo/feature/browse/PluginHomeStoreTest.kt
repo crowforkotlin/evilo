@@ -122,6 +122,87 @@ class PluginHomeStoreTest {
     }
 
     @Test
+    fun settingsSearchRetainsItsOriginEvenWhenOpeningTheSameCategory() = runTest {
+        val fixture = HomeFixture(this)
+        try {
+            fixture.initialize(seedBundledCatalog = false)
+            fixture.store.dispatch(PluginHomeIntent.ShowSettings())
+            fixture.store.dispatch(PluginHomeIntent.ShowSettings(SettingsSection.THEMING))
+            val origin = fixture.store.state.value.pages
+            fixture.store.dispatch(PluginHomeIntent.ShowSettingsSearch)
+            fixture.store.dispatch(PluginHomeIntent.SearchSettings(" dark "))
+            assertEquals("", fixture.store.state.value.settingsSearchSubmittedQuery)
+            fixture.store.dispatch(PluginHomeIntent.SubmitSettingsSearch(" dark "))
+            assertEquals("dark", fixture.store.state.value.settingsSearchQuery)
+            fixture.store.dispatch(PluginHomeIntent.NavigateSettingsSearch(SettingsSection.THEMING, "appearance.mode", "dark"))
+            assertEquals(origin + HomePage.SettingsSearch + HomePage.Settings(SettingsSection.THEMING), fixture.store.state.value.pages)
+            assertEquals("appearance.mode", fixture.store.state.value.settingsSearchTarget?.itemId)
+            fixture.store.dispatch(PluginHomeIntent.Back)
+            assertEquals(HomePage.SettingsSearch, fixture.store.state.value.page)
+            assertNull(fixture.store.state.value.settingsSearchTarget)
+            assertEquals("dark", fixture.store.state.value.settingsSearchSubmittedQuery)
+            fixture.store.dispatch(PluginHomeIntent.SubmitSettingsSearch("dark"))
+            assertEquals(origin + HomePage.SettingsSearch, fixture.store.state.value.pages)
+            fixture.store.dispatch(PluginHomeIntent.Back)
+            assertEquals(origin, fixture.store.state.value.pages)
+            fixture.store.dispatch(PluginHomeIntent.SearchSettings("inactive edit"))
+            assertEquals("dark", fixture.store.state.value.settingsSearchQuery)
+            assertTrue(fixture.sessions.isEmpty())
+        } finally { fixture.close() }
+    }
+
+    @Test
+    fun librariesReturnToAboutOrTheirIndexedSearchOrigin() = runTest {
+        val fixture = HomeFixture(this)
+        try {
+            fixture.initialize(seedBundledCatalog = false)
+            fixture.store.dispatch(PluginHomeIntent.ShowAbout)
+            fixture.store.dispatch(PluginHomeIntent.ShowLibraries)
+            assertEquals(listOf(HomePage.About, HomePage.Libraries), fixture.store.state.value.pages)
+            fixture.store.dispatch(PluginHomeIntent.Back)
+            assertEquals(HomePage.About, fixture.store.state.value.page)
+            fixture.store.dispatch(PluginHomeIntent.ShowSettingsSearch)
+            fixture.store.dispatch(PluginHomeIntent.NavigateSettingsSearch(SettingsSection.ABOUT, "about.licenses", "license", HomePage.Libraries))
+            assertEquals(HomePage.Libraries, fixture.store.state.value.page)
+            assertEquals(HomePage.Libraries, fixture.store.state.value.settingsSearchTarget?.destination)
+            fixture.store.dispatch(PluginHomeIntent.Back)
+            assertEquals(HomePage.SettingsSearch, fixture.store.state.value.page)
+        } finally { fixture.close() }
+    }
+
+    @Test
+    fun themingReturnsToTheAppearanceLanding() = runTest {
+        val fixture = HomeFixture(this)
+        try {
+            fixture.initialize(seedBundledCatalog = false)
+            fixture.store.dispatch(PluginHomeIntent.ShowSettings(SettingsSection.APPEARANCE))
+            fixture.store.dispatch(PluginHomeIntent.ShowSettings(SettingsSection.THEMING))
+            fixture.store.dispatch(PluginHomeIntent.Back)
+            assertEquals(HomePage.Settings(SettingsSection.APPEARANCE), fixture.store.state.value.page)
+        } finally { fixture.close() }
+    }
+
+    @Test
+    fun aFreshHomeDefaultsToMangaAndAReopenedHomeRestoresTheCommittedKind() = runTest {
+        val data = MemoryDataStore(EviloPreferences())
+        val first = HomeFixture(this, preferences = EviloPreferencesRepository(data))
+        try {
+            first.initialize(seedBundledCatalog = false)
+            assertEquals(crow.evilo.model.MediaKind.MANGA, first.store.state.value.displayedKind)
+            first.store.dispatch(PluginHomeIntent.SelectKind(crow.evilo.model.MediaKind.NOVEL))
+            first.awaitIdle()
+            assertEquals(crow.evilo.model.MediaKind.NOVEL, first.store.state.value.displayedKind)
+        } finally { first.close() }
+        val reopened = HomeFixture(this, preferences = EviloPreferencesRepository(data))
+        try {
+            reopened.initialize(seedBundledCatalog = false)
+            assertEquals(crow.evilo.model.MediaKind.NOVEL, reopened.store.state.value.catalog.selectedKind)
+            assertEquals(crow.evilo.model.MediaKind.NOVEL, reopened.store.state.value.displayedKind)
+            assertNull(reopened.store.state.value.pendingKind)
+        } finally { reopened.close() }
+    }
+
+    @Test
     fun thirdPartyReleaseRequiresExplicitPublisherApprovalBeforeConnecting() = runTest {
         val original = catalogPlugin()
         val release = original.latestRelease.copy(

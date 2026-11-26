@@ -48,7 +48,7 @@ UI uses `crow.evilo.app`, `crow.evilo.ui`, and `crow.evilo.feature.*` inside
 
 `evilo-app` supplies `App()` for every platform. Android calls it from
 `MainActivity`, desktop from `MainKt`, web through `WebApp()`, and iOS through
-`MainViewController`. `evilo-app` owns the teal light/dark palettes, SYSTEM DEFAULT
+`MainViewController`. `evilo-app` owns the monochrome-default light/dark palettes, SYSTEM DEFAULT
 and downloadable font selection, typography, rounded shapes, and width limits. Compact
 windows use Browse/More with a centered 64 dp circular content-selector FAB; at
 600 dp the same navigation moves to a rail. Page content is capped at 1200 dp
@@ -107,14 +107,18 @@ and content, Plugins and sources, Images, Appearance, Security, and About; raw
 installation management includes disabled sources and every installed copy.
 NSFW is hidden by default. Browse shows a flat installed-plugin list with source
 captions and a source filter, not collapsible source parents. Appearance persists
-system/light/dark mode, teal/Green Apple/Lavender/Midnight Dusk/Monochrome presets,
+system/light/dark mode, Default (black/white)/teal/Green Apple/Lavender/Midnight Dusk presets
+(Default for new installs; historical Black/White render as Default, other saved choices remain unchanged),
 and custom RGB accents chosen through visual hue/saturation/brightness controls.
 Theme options use miniature UI-preview cards; explicit selection reveals the new
 appearance through a circular mask from the selected control. Android 12+ supports
 dynamic colors; other platforms and
 older Android use teal for that option. Appearance -> Fonts opens a separate page
 with SYSTEM DEFAULT plus Download and Apply actions for ChillRoundM, ChillRoundF,
-and LXGW WenKai Lite Medium. Sizes use MB or KiB according to file size. Files and
+and LXGW WenKai Lite Medium. Fonts and Images share rounded control groups;
+font refresh is pull-to-refresh, with Download/Cancel/Retry/Apply on the row's right.
+Ordinary font UI omits publishing/signature technical essays without relaxing checks.
+Sizes use MB or KiB according to file size. Files and
 preferences persist across restarts; browser downloads require CORS and OPFS access.
 
 Duplicate merging defaults on and affects display only. Installed copies are
@@ -303,6 +307,13 @@ repositories consume the same one and never copy models or protocols. Until a
 version is published, install it locally or use `-Pevilo.useLocalSdk` in a
 provider repository. Consolidation preserves the serialized protocol and service packages;
 it does not change the bridge ABI.
+
+The 2026-11-24 source update pins SDK 2.0.1 (protocol 1.1). Its authorized
+release workflow, Maven Central availability, font-download observations and
+unexecuted host compilation are recorded in
+[the implementation record](docs/plan-implementation-2026-11-24.md).
+Do not treat a successful upload workflow as proof that Central metadata is
+already available or that the app has compiled.
 
 `evilo-core` owns plugin connections and reader state without depending on Compose.
 Sessions return host-fetched image bytes; `evilo-app` validates image headers

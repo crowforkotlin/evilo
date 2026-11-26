@@ -1,0 +1,10 @@
+<resources>
+    <string name="goal_settings_appearance_title">外观</string>
+    <string name="goal_settings_theme_title">主题</string>
+    <string name="goal_settings_font_title">字体</string>
+    <string name="goal_settings_network_title">网络</string>
+    <string name="goal_settings_theme_summary">明暗模式、配色与自定义颜色</string>
+    <string name="goal_settings_font_summary">下载、预览并应用字体</string>
+    <string name="goal_settings_section_path">%1$s - %2$s</string>
+    <string name="goal_settings_appearance_path">%1$s - %2$s - %3$s</string>
+</resources>

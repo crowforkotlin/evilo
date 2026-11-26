@@ -28,7 +28,7 @@ data class PluginEntry(
     val sourceId get() = listing?.snapshot?.subscription?.id ?: checkNotNull(installation).sourceId
 }
 
-enum class SettingsSection { ROOT, BROWSE, PLUGINS, IMAGES, APPEARANCE, SECURITY, ABOUT, FONTS }
+enum class SettingsSection { ROOT, BROWSE, PLUGINS, IMAGES, APPEARANCE, THEMING, SECURITY, ABOUT, FONTS }
 
 sealed interface HomePage {
     data object Sources : HomePage
@@ -40,6 +40,8 @@ sealed interface HomePage {
     data class PluginBrowser(val key: String, val rememberSourceOnOpen: Boolean = true) : HomePage
     data object InstalledPlugins : HomePage
     data class Settings(val section: SettingsSection = SettingsSection.ROOT) : HomePage
+    data object SettingsSearch : HomePage
+    data object Libraries : HomePage
     data object Safety : HomePage
     data object About : HomePage
 }
@@ -55,7 +57,8 @@ sealed interface HomeOverlay {
 data class HomeNotice(val installationKey: String)
 
 /** Transient destination information; never written to application preferences. */
-data class SettingsSearchTarget(val section: SettingsSection, val itemId: String, val query: String)
+data class SettingsSearchTarget(val section: SettingsSection, val itemId: String, val query: String,
+    val destination: HomePage = HomePage.Settings(section))
 
 data class PluginHomeState(
     val catalog: PluginRepositoryState = PluginRepositoryState(),
@@ -72,18 +75,23 @@ data class PluginHomeState(
     val kindCounts: Map<MediaKind, Int> = emptyMap(),
     val searchLabels: BrowseSearchLabels = BrowseSearchLabels(),
     val browseByKind: Map<MediaKind, BrowseProjection> = emptyMap(),
+    /** Optimistic presentation only; repository-selected kind remains authoritative. */
     val pendingKind: MediaKind? = null,
+    val selectingKind: Boolean = false,
     val overlay: HomeOverlay? = null,
     val changing: Boolean = false,
     val actionError: String? = null,
     val notice: HomeNotice? = null,
     val settingsSearchTarget: SettingsSearchTarget? = null,
+    /** Search draft/results belong to the search route, not the settings landing grid. */
+    val settingsSearchQuery: String = "",
+    val settingsSearchSubmittedQuery: String = "",
 ) {
     val displayedKind get() = pendingKind ?: catalog.selectedKind
-    val busy get() = connection.busy || catalog.refreshing || changing
+    val busy get() = connection.busy || catalog.refreshing || changing || selectingKind
     val error get() = actionError ?: connection.error ?: catalog.error
     val page get() = pages.lastOrNull()
-    val canMutate get() = !connection.busy && !changing
+    val canMutate get() = !connection.busy && !changing && !selectingKind
 }
 
 sealed interface PluginHomeIntent {
@@ -109,7 +117,12 @@ sealed interface PluginHomeIntent {
     data class ShowSourceCatalog(val id: String) : PluginHomeIntent
     data class ShowSourceSettings(val id: String) : PluginHomeIntent
     data class ShowSettings(val section: SettingsSection = SettingsSection.ROOT) : PluginHomeIntent
-    data class NavigateSettingsSearch(val section: SettingsSection, val itemId: String, val query: String) : PluginHomeIntent
+    data object ShowSettingsSearch : PluginHomeIntent
+    data class SearchSettings(val query: String) : PluginHomeIntent
+    data class SubmitSettingsSearch(val query: String) : PluginHomeIntent
+    data object ShowLibraries : PluginHomeIntent
+    data class NavigateSettingsSearch(val section: SettingsSection, val itemId: String, val query: String,
+        val destination: HomePage = HomePage.Settings(section)) : PluginHomeIntent
     data object ShowInstalled : PluginHomeIntent
     data object ShowContentKinds : PluginHomeIntent
     data class SelectKind(val kind: MediaKind) : PluginHomeIntent

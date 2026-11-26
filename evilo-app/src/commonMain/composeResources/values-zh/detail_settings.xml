@@ -1,0 +1,9 @@
+<resources>
+    <string name="detail_settings_title">作品详情显示</string>
+    <string name="detail_settings_scope">设置范围</string>
+    <string name="detail_settings_header">详情头部</string>
+    <string name="detail_settings_header_hint">选择全宽封面，或将紧凑封面放在标题、作者和来源旁边</string>
+    <string name="detail_settings_full_width">全宽封面</string>
+    <string name="detail_settings_compact">紧凑封面</string>
+    <string name="detail_settings_source">来源：%1$s</string>
+</resources>

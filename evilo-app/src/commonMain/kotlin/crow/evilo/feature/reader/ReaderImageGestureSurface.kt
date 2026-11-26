@@ -1,0 +1,89 @@
+package crow.evilo.feature.reader
+
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+
+internal data class ReaderZoomState(val scale: Float = 1f, val offset: Offset = Offset.Zero) {
+    fun transformed(zoom: Float, pan: Offset, focal: Offset, size: IntSize): ReaderZoomState {
+        if (!zoom.isFinite() || zoom <= 0f || !pan.x.isFinite() || !pan.y.isFinite() ||
+            !focal.x.isFinite() || !focal.y.isFinite()) return this
+        val next = (scale * zoom).coerceIn(1f, 4f)
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val relative = focal - center
+        val candidate = offset * (next / scale) + relative * (1f - next / scale) + pan
+        val maxX = size.width * (next - 1f) / 2f
+        val maxY = size.height * (next - 1f) / 2f
+        return ReaderZoomState(next, Offset(candidate.x.coerceIn(-maxX, maxX), candidate.y.coerceIn(-maxY, maxY)))
+    }
+}
+
+/** Pinch/pan are consumed before the parent pager, while unzoomed drags remain scroll gestures. */
+@Composable
+internal fun ReaderImageGestureSurface(identity: Any, enabled: Boolean, modifier: Modifier = Modifier,
+    onTap: () -> Unit, onLongPress: () -> Unit, onZoomed: (Boolean) -> Unit = {},
+    content: @Composable BoxScope.() -> Unit) {
+    var state by remember(identity) { mutableStateOf(ReaderZoomState()) }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val latestTap by rememberUpdatedState(onTap)
+    val latestLongPress by rememberUpdatedState(onLongPress)
+    val latestZoomed by rememberUpdatedState(onZoomed)
+    LaunchedEffect(identity, enabled) { if (!enabled) state = ReaderZoomState(); latestZoomed(state.scale > 1f) }
+    DisposableEffect(identity) { onDispose { latestZoomed(false) } }
+    Box(modifier.clipToBounds().onSizeChanged { size = it }
+        .pointerInput(identity, enabled) {
+            if (!enabled) return@pointerInput
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                var transforming = false
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val multiple = event.changes.count { it.pressed } > 1
+                    val pan = event.calculatePan()
+                    val zoom = event.calculateZoom()
+                    if (multiple || state.scale > 1f && (pan != Offset.Zero || transforming)) {
+                        transforming = true
+                        if (event.changes.any { it.pressed && it.previousPressed }) {
+                            state = state.transformed(zoom, pan, event.calculateCentroid(useCurrent = false), size)
+                            latestZoomed(state.scale > 1f)
+                        }
+                        event.changes.forEach { if (it.pressed || it.previousPressed) it.consume() }
+                    }
+                } while (event.changes.any { it.pressed })
+            }
+        }
+        .pointerInput(identity, enabled) {
+            if (enabled) detectTapGestures(onTap = { latestTap() }, onLongPress = { latestLongPress() },
+                onDoubleTap = { focal ->
+                    val zoom = if (state.scale > 1f) 1f / state.scale else 2.5f
+                    state = state.transformed(zoom, Offset.Zero, focal, size)
+                    latestZoomed(state.scale > 1f)
+                })
+        }) {
+        Box(Modifier.graphicsLayer {
+            scaleX = state.scale; scaleY = state.scale
+            translationX = state.offset.x; translationY = state.offset.y
+        }, content = content)
+    }
+}

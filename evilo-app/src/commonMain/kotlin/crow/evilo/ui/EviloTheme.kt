@@ -21,6 +21,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.sp
 
 private val LightColors = lightColorScheme(
@@ -132,7 +133,7 @@ fun EviloTheme(darkTheme: Boolean = isSystemInDarkTheme(), fontFamily: FontFamil
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-private fun eviloTypography(family: FontFamily, weight: FontWeight): Typography {
+internal fun eviloTypography(family: FontFamily, weight: FontWeight): Typography {
     // Downloaded fonts have one face; retain hierarchy without synthesizing extra weights.
     fun style(size: Int, height: Int) = TextStyle(
         fontFamily = family,
@@ -141,6 +142,10 @@ private fun eviloTypography(family: FontFamily, weight: FontWeight): Typography 
         fontSize = size.sp,
         lineHeight = height.sp,
         letterSpacing = 0.sp,
+        // ChillRoundM's g extends below its declared typo descent. Retain both sides of
+        // our existing leading instead of trimming the last line to that font metric.
+        lineHeightStyle = LineHeightStyle(alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.None, mode = LineHeightStyle.Mode.Minimum),
     )
     return Typography(
         displayLarge = style(40, 48),

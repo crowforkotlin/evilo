@@ -1,0 +1,321 @@
+package crow.evilo.feature.reader
+
+import androidx.compose.foundation.background
+import androidx.compose.material3.TextButton
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Dp
+import crow.evilo.app.SessionImages
+import crow.evilo.app.resources.*
+import crow.evilo.model.MediaItem
+import crow.evilo.model.MediaKind
+import crow.evilo.plugin.api.PluginConfiguration
+import crow.evilo.plugin.api.PluginFilterValue
+import crow.evilo.plugin.api.PluginFilterScope
+import crow.evilo.plugin.api.resolvePluginFilters
+import crow.evilo.search.SearchHistoryScope
+import crow.evilo.ui.EviloContentTransition
+import crow.evilo.ui.EviloEmptyState
+import crow.evilo.ui.EviloIcons
+import crow.evilo.ui.EviloLayout
+import crow.evilo.ui.EviloLoadingState
+import crow.evilo.ui.EviloMotion
+import crow.evilo.ui.EviloSpacing
+import crow.evilo.ui.LocalEviloPageActive
+import crow.evilo.ui.eviloTransitionInput
+import crow.evilo.ui.eviloVerticalEdgeFade
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
+
+/** These controls transform loaded models only; no plugin/filter contract is invented. */
+internal fun mediaCatalogProjection(items: List<MediaItem>, sort: MediaCatalogSort, author: String, keyword: String): List<MediaItem> {
+    val authorTerm = author.trim()
+    val keywordTerm = keyword.trim()
+    val filtered = items.filter { item ->
+        (authorTerm.isEmpty() || item.authors.any { it.contains(authorTerm, ignoreCase = true) }) &&
+            (keywordTerm.isEmpty() || item.title.contains(keywordTerm, ignoreCase = true) ||
+                item.description.orEmpty().contains(keywordTerm, ignoreCase = true))
+    }
+    return when (sort) {
+        MediaCatalogSort.SOURCE -> filtered
+        MediaCatalogSort.TITLE_ASCENDING -> filtered.sortedBy { it.title.lowercase() }
+        MediaCatalogSort.TITLE_DESCENDING -> filtered.sortedByDescending { it.title.lowercase() }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun MediaCatalog(state: MediaBrowserState, images: SessionImages, historyScope: SearchHistoryScope?,
+    displaySettings: CatalogDisplaySettings,
+    searchOpen: Boolean, searchFocus: FocusRequester, onSearchOpen: () -> Unit, onSearchClose: () -> Unit,
+    onSearch: (String) -> Unit, onMore: () -> Unit, onItem: (MediaItem) -> Unit, pagePadding: Dp,
+    onPluginDetails: (() -> Unit)?, onRetry: () -> Unit, coverTransitions: SharedTransitionScope, shareCovers: Boolean,
+    onQuery: (String) -> Unit = {}, onRefresh: () -> Unit = { onSearch(state.query) },
+    configuration: PluginConfiguration = PluginConfiguration(),
+    onFilters: (Map<String, PluginFilterValue>) -> Unit = {},
+    onCredential: (String, String, String) -> Unit = { _, _, _ -> },
+    onRevoke: (String) -> Unit = {}) {
+    val active = LocalEviloPageActive.current
+    var sortName by rememberSaveable { mutableStateOf(MediaCatalogSort.SOURCE.name) }
+    var author by rememberSaveable { mutableStateOf("") }
+    var keyword by rememberSaveable { mutableStateOf("") }
+    val sort = MediaCatalogSort.valueOf(sortName)
+    val localValues = remember(configuration, state.filters) { resolvePluginFilters(configuration, state.filters, PluginFilterScope.LOCAL) }
+    val providerFields = remember(configuration) { configuration.groups.flatMap { it.fields }.filter {
+        it.scope == PluginFilterScope.PROVIDER && it.control != crow.evilo.plugin.api.PluginFilterControl.UNKNOWN
+    } }
+    val providerFiltered = remember(configuration, state.filters) {
+        resolvePluginFilters(configuration, state.filters, PluginFilterScope.PROVIDER) !=
+            resolvePluginFilters(configuration, emptyMap(), PluginFilterScope.PROVIDER)
+    }
+    val visibleItems = remember(state.items, sort, author, keyword, configuration, localValues) {
+        mediaCatalogProjection(pluginLocalProjection(state.items, configuration, localValues), sort, author, keyword)
+    }
+    val gridState = rememberLazyGridState()
+    val listLayout = displaySettings.layout == CatalogLayout.LIST
+    val columns = if (listLayout) 1 else displaySettings.columns
+    MediaCatalogCoverPreload(images, visibleItems, gridState, displaySettings.preloadCovers, active)
+    MediaCatalogAppend(state, gridState, visibleItems.size, columns,
+        enabled = active && (!searchOpen || state.searchSubmitted) && author.isBlank() && keyword.isBlank() && localValues.isEmpty(), onMore = onMore)
+    val scope = rememberCoroutineScope()
+    var filterOpen by remember { mutableStateOf(false) }
+    var fullText by remember { mutableStateOf<String?>(null) }
+    var fullTextAuthor by remember { mutableStateOf(false) }
+    var controlsVisible by rememberSaveable { mutableStateOf(true) }
+    var savedIndex by rememberSaveable { mutableStateOf(-1) }
+    var savedOffset by rememberSaveable { mutableStateOf(0) }
+    var jumping by remember { mutableStateOf(false) }
+    var jumpJob by remember { mutableStateOf<Job?>(null) }
+    val density = LocalDensity.current
+    var controlsHeight by remember { mutableStateOf(EviloLayout.MinimumTouchTarget + EviloSpacing.Small) }
+    LaunchedEffect(active) { if (!active) jumpJob?.cancel() }
+    val colors = MaterialTheme.colorScheme
+    val resetFilters: () -> Unit = { if (active) {
+        sortName = MediaCatalogSort.SOURCE.name; author = ""; keyword = ""
+        if (localValues.isNotEmpty()) filterOpen = true
+    } }
+    val pullState = rememberPullToRefreshState()
+    var refreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(active, state.busy, state.error) { if (active && !state.busy) refreshing = false }
+    val loading = catalogLoadingPlacement(state.busy, state.items.isNotEmpty(), refreshing, state.error)
+    val contentEntrance = mediaContentEntrance(state.items.isNotEmpty())
+    // searchPage is the last loaded source page, not a viewport page or a total.
+    val currentPage = state.searchPage
+    val threshold = with(LocalDensity.current) { EviloSpacing.Small.roundToPx() }
+    // Observe actual position changes, not touch/drag start and stop. A stationary
+    // list therefore cannot alternate the floating controls' visibility.
+    LaunchedEffect(gridState, active, threshold) {
+        if (!active) return@LaunchedEffect
+        var previousIndex = gridState.firstVisibleItemIndex
+        var previousOffset = gridState.firstVisibleItemScrollOffset
+        var accumulated = 0
+        snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged().collect { (index, offset) ->
+                if (index == 0 && offset == 0 || jumping) {
+                    controlsVisible = true; accumulated = 0
+                } else if (index != previousIndex) {
+                    controlsVisible = index < previousIndex; accumulated = 0
+                } else {
+                    val delta = offset - previousOffset
+                    if (delta != 0) {
+                        if ((delta > 0 && accumulated < 0) || (delta < 0 && accumulated > 0)) accumulated = 0
+                        accumulated += delta
+                        if (accumulated >= threshold) { controlsVisible = false; accumulated = 0 }
+                        if (accumulated <= -threshold) { controlsVisible = true; accumulated = 0 }
+                    }
+                }
+                previousIndex = index; previousOffset = offset
+            }
+    }
+    var previousProjection by remember { mutableStateOf(Triple(sortName, author, keyword)) }
+    var previousIdentity by remember { mutableStateOf(state.itemsIdentity) }
+    LaunchedEffect(active, sortName, author, keyword, state.itemsIdentity, state.searchPage) {
+        if (!active) return@LaunchedEffect
+        val projection = Triple(sortName, author, keyword)
+        if (projection != previousProjection || state.itemsIdentity != previousIdentity || state.searchPage == 0) {
+            previousProjection = projection; previousIdentity = state.itemsIdentity
+            savedIndex = -1; savedOffset = 0; controlsVisible = true
+            gridState.scrollToItem(0)
+        }
+    }
+    val jump: () -> Unit = {
+        if (active && visibleItems.isNotEmpty() && !jumping) jumpJob = scope.launch {
+            jumping = true; controlsVisible = true
+            try {
+                if (savedIndex >= 0) {
+                    val index = savedIndex.coerceAtMost(visibleItems.lastIndex)
+                    val offset = savedOffset
+                    savedIndex = -1; savedOffset = 0
+                    gridState.animateScrollToItem(index, offset)
+                } else {
+                    savedIndex = gridState.firstVisibleItemIndex
+                    savedOffset = gridState.firstVisibleItemScrollOffset
+                    gridState.animateScrollToItem(0)
+                }
+            } finally { jumping = false }
+        }
+    }
+    if (filterOpen && active) PluginFilterSheet(configuration, state.filters, sort, author, keyword,
+        onApply = { newSort, newAuthor, newKeyword, values ->
+            if (active) {
+                sortName = newSort.name; author = newAuthor; keyword = newKeyword
+                onFilters(values)
+            }
+        }, onCredential = onCredential, onDismiss = { filterOpen = false },
+        authorizedRequirements = state.authorizedRequirements, onRevoke = onRevoke, onRetryAccess = onRetry,
+        providerOnly = true)
+    if (fullText != null && active) MediaCatalogFullText(fullText.orEmpty(), fullTextAuthor) { fullText = null }
+    PullToRefreshBox(isRefreshing = loading == CatalogLoadingPlacement.PULL,
+        onRefresh = { if (active && !state.busy && (!searchOpen || state.searchSubmitted)) { refreshing = true; onRefresh() } },
+        state = pullState, modifier = Modifier.fillMaxSize(), enabled = !state.busy && active,
+        indicator = {
+            if (loading == CatalogLoadingPlacement.PULL ||
+                (!state.busy && !refreshing && !pullState.isAnimating && pullState.distanceFraction > 0.01f)) {
+                PullToRefreshDefaults.LoadingIndicator(pullState, loading == CatalogLoadingPlacement.PULL, Modifier.align(Alignment.TopCenter))
+            }
+        }) {
+        Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().then(if (searchOpen) Modifier.background(colors.surfaceContainer) else Modifier)) {
+            PluginAccessNotice(state, configuration, onAccess = { if (active) filterOpen = true },
+                modifier = Modifier.padding(horizontal = pagePadding, vertical = EviloSpacing.Small))
+            if (state.items.isNotEmpty() && state.itemsIdentity != state.listRequest?.identity) Text(
+                stringResource(Res.string.plan_retained_results), Modifier.padding(horizontal = pagePadding, vertical = EviloSpacing.Small),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            if (state.items.isEmpty() && providerFields.isNotEmpty()) TextButton(onClick = { filterOpen = true }, enabled = active,
+                modifier = Modifier.padding(horizontal = pagePadding)) { Text(stringResource(Res.string.media_detail_provider_filters)) }
+            AnimatedVisibility(searchOpen, enter = fadeIn(EviloMotion.componentSpec()), exit = fadeOut(EviloMotion.exitSpec()),
+                modifier = Modifier.eviloTransitionInput(searchOpen && active)) {
+                Box(Modifier.padding(horizontal = pagePadding)) {
+                    CompositionLocalProvider(LocalEviloPageActive provides (active && searchOpen)) {
+                        MediaCatalogSearch(state.searchDraft, onQuery, { term -> if (active) onSearch(term) },
+                            onSearchClose, searchFocus, historyScope)
+                    }
+                }
+            }
+            if (state.items.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(start = pagePadding, end = pagePadding, top = EviloSpacing.Large,
+                        bottom = EviloSpacing.Large), contentAlignment = Alignment.Center) {
+                    EviloContentTransition(state, contentKey = { mediaLoadPhase(it.busy, it.error, it.items.isNotEmpty()) },
+                        label = "catalog-load-state") { displayed ->
+                        when {
+                            displayed.busy && loading == CatalogLoadingPlacement.PULL -> Unit
+                            displayed.busy -> EviloLoadingState(stringResource(Res.string.source_loading_content))
+                            displayed.error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                MediaLoadFailure(displayed, onRetry)
+                                if (!searchOpen) OutlinedButton(onClick = onSearchOpen, enabled = active) { Text(stringResource(Res.string.source_search)) }
+                            }
+                            searchOpen && !displayed.searchSubmitted -> EviloEmptyState(EviloIcons.Search,
+                                stringResource(Res.string.plan_search_title), stringResource(Res.string.plan_search_start)) { }
+                            else -> EviloEmptyState(EviloIcons.kind(displayed.kind), stringResource(Res.string.source_no_results),
+                                stringResource(Res.string.source_no_results_description)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
+                                    if (!searchOpen) OutlinedButton(onClick = onSearchOpen, enabled = active) { Text(stringResource(Res.string.source_search)) }
+                                    Button(onClick = { if (active) onRefresh() }) { Text(stringResource(Res.string.source_reload)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    LazyVerticalGrid(columns = GridCells.Fixed(columns),
+                        state = gridState, modifier = Modifier.fillMaxSize().then(contentEntrance).eviloVerticalEdgeFade(),
+                        contentPadding = PaddingValues(start = pagePadding, end = pagePadding, top = pagePadding,
+                            bottom = controlsHeight + EviloSpacing.Small * 2 + EviloSpacing.Large),
+                        horizontalArrangement = Arrangement.spacedBy(EviloLayout.CatalogGridGap),
+                        verticalArrangement = Arrangement.spacedBy(EviloLayout.CatalogGridGap)) {
+                        if (visibleItems.isEmpty()) item(key = "local-no-matches", span = { GridItemSpan(maxLineSpan) }) {
+                            EviloEmptyState(EviloIcons.Tune, stringResource(Res.string.media_catalog_no_local_matches),
+                                stringResource(Res.string.media_catalog_no_local_matches_description)) {
+                                Button(onClick = resetFilters, enabled = active) { Text(stringResource(
+                                    if (localValues.isEmpty()) Res.string.media_catalog_reset else Res.string.media_catalog_filter)) }
+                            }
+                        }
+                        items(visibleItems, key = { "${it.id.pluginId}:${it.id.kind}:${it.id.value}" }) { item ->
+                            MediaCatalogCard(item, images, coverTransitions, shareCovers, listLayout,
+                                onItem = { if (active) onItem(item) },
+                                onTitle = { fullTextAuthor = false; fullText = item.title },
+                                onAuthors = { fullTextAuthor = true; fullText = item.authors.joinToString(", ") },
+                                onPluginDetails = onPluginDetails,
+                                modifier = Modifier.animateItem(fadeInSpec = EviloMotion.componentSpec(),
+                                    placementSpec = EviloMotion.spatialSpec(), fadeOutSpec = EviloMotion.exitSpec()))
+                        }
+                        item(key = "catalog-footer", span = { GridItemSpan(maxLineSpan) }) {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                when {
+                                    state.error != null -> MediaLoadFailure(state, onRetry)
+                                    loading == CatalogLoadingPlacement.FOOTER -> LoadingIndicator(
+                                        Modifier.size(EviloLayout.InlineLoadingIndicatorSize), color = colors.primary)
+                                    loading == CatalogLoadingPlacement.PULL -> Unit
+                                    state.hasNextPage -> OutlinedButton(onClick = { if (active) onMore() }, enabled = active) {
+                                        Text(stringResource(Res.string.source_load_more))
+                                    }
+                                    else -> Text(stringResource(Res.string.source_results_end), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val showControls = state.items.isNotEmpty() && currentPage > 0 && controlsVisible
+        AnimatedVisibility(showControls, Modifier.align(Alignment.BottomCenter)
+            .padding(horizontal = pagePadding, vertical = EviloSpacing.Small)
+            .eviloTransitionInput(active && showControls),
+            enter = fadeIn(EviloMotion.componentSpec()), exit = fadeOut(EviloMotion.exitSpec())) {
+            MediaCatalogFloatingControls(currentPage, providerFiltered, savedIndex >= 0, jump,
+                onFilter = { if (active) filterOpen = true }, onSearch = onSearchOpen, showSearch = !searchOpen,
+                showProviderFilters = providerFields.isNotEmpty(),
+                modifier = Modifier.onSizeChanged { controlsHeight = with(density) { it.height.toDp() } })
+        }
+        }
+    }
+}

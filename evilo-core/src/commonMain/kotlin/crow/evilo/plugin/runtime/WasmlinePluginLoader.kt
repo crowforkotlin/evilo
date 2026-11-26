@@ -32,6 +32,7 @@ class WasmlinePluginLoader(
     private val host: HostDescriptor,
     private val store: KeyValueStore,
     private val http: SourceHttpClient,
+    private val credentials: PluginSessionCredentials? = null,
 ) {
     suspend fun loadRemote(
         manifestUrl: String,
@@ -47,9 +48,11 @@ class WasmlinePluginLoader(
             "Plugin loads require explicit trusted keys and a freshly verified manifest."
         }
         val network = requireNotNull(options.networkClient) { "A policy-approved package network client is required." }
+        require(expected.protocol.incompatibility(host) == null) { expected.protocol.incompatibility(host).orEmpty() }
         val grantedHost = host
+        var signedDescriptor: PluginDescriptor? = null
         val checkedOptions = options.copy(networkClient = ManifestIdentityClient(manifestUrl, network, expected, sourceRevision, sourceArchiveSha256,
-            expectedManifestSha256, onManifestChecked))
+            expectedManifestSha256, onDescriptorChecked = { signedDescriptor = it }, onManifestChecked = onManifestChecked))
         val wasmline = when (val result = WasmlineLoader.load(WasmlineSource.RemoteManifestUrl(manifestUrl), checkedOptions)) {
             is WasmlineLoadResult.Success -> result.wasmline
             is WasmlineLoadResult.Failure -> throw SourcePluginLoadException(result.failure)
@@ -62,7 +65,10 @@ class WasmlinePluginLoader(
             require(descriptorJson.encodeToByteArray().size <= WasmlineManifestLimits.DEFAULT_MAX_STRING_BYTES) { "Plugin descriptor is too large." }
             val descriptor = PluginJson.decodeFromString<PluginDescriptor>(descriptorJson)
             requireDescriptorMatch(descriptor, expected)
-            return WasmlineMediaSource(descriptor, service, http, wasmline)
+            requireRuntimeDescriptorMatch(descriptor, signedDescriptor)
+            crow.evilo.plugin.api.validatePluginDescriptorConfiguration(descriptor)
+            require(descriptor.protocol.incompatibility(host) == null) { descriptor.protocol.incompatibility(host).orEmpty() }
+            return WasmlineMediaSource(descriptor, service, http, wasmline, host, credentials)
         } catch (failure: Throwable) {
             try {
                 wasmline.close()
@@ -81,6 +87,7 @@ internal class ManifestIdentityClient(
     private val sourceRevision: String,
     private val sourceArchiveSha256: String,
     private val expectedManifestSha256: String?,
+    private val onDescriptorChecked: (PluginDescriptor) -> Unit = {},
     private val onManifestChecked: (String) -> Unit,
 ) : WasmlineNetworkClient {
     override suspend fun fetch(url: String): WasmlineHttpResponse = delegate.fetch(url).also {
@@ -113,7 +120,10 @@ internal class ManifestIdentityClient(
         }
         val descriptorJson = requireNotNull(manifest.metadata["evilo.descriptor"]) { "The signed manifest must declare its evilo descriptor." }
         require(descriptorJson.encodeToByteArray().size <= WasmlineManifestLimits.DEFAULT_MAX_STRING_BYTES) { "Signed plugin descriptor exceeds its byte limit." }
-        requireDescriptorMatch(PluginJson.decodeFromString<PluginDescriptor>(descriptorJson), expected)
+        val descriptor = PluginJson.decodeFromString<PluginDescriptor>(descriptorJson)
+        requireDescriptorMatch(descriptor, expected)
+        crow.evilo.plugin.api.validatePluginDescriptorConfiguration(descriptor)
+        onDescriptorChecked(descriptor)
         require(manifest.metadata["evilo.sourceRevision"] == sourceRevision &&
             manifest.metadata["evilo.sourceArchiveSha256"] == sourceArchiveSha256) { "Catalog source provenance differs from the signed package." }
         // This is an identity check, not signature verification; the unchanged bytes still pass through Wasmline's signed loader.
@@ -122,9 +132,14 @@ internal class ManifestIdentityClient(
     private fun isManifest(url: String): Boolean = url == manifestUrl || url.substringBefore('?').endsWith(".wlm")
 }
 
+internal fun requireRuntimeDescriptorMatch(runtime: PluginDescriptor, signed: PluginDescriptor?) {
+    require(runtime == signed) { "Runtime configuration differs from the verified signed descriptor." }
+}
+
 private fun requireDescriptorMatch(actual: PluginDescriptor, expected: PluginDescriptor) {
     require(actual.id == expected.id && actual.version == expected.version && actual.versionCode == expected.versionCode &&
-        actual.kinds == expected.kinds && actual.languages == expected.languages && actual.name.isNotBlank() && actual.name.length <= 120) {
+        actual.kinds == expected.kinds && actual.languages == expected.languages && actual.protocol == expected.protocol &&
+        actual.name.isNotBlank() && actual.name.length <= 120) {
         "The signed plugin descriptor does not match its selected catalog release."
     }
 }

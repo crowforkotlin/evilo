@@ -1,0 +1,10 @@
+<resources>
+    <string name="goal_settings_appearance_title">Appearance</string>
+    <string name="goal_settings_theme_title">Theme</string>
+    <string name="goal_settings_font_title">Font</string>
+    <string name="goal_settings_network_title">Network</string>
+    <string name="goal_settings_theme_summary">Light/dark mode, colors and custom accents</string>
+    <string name="goal_settings_font_summary">Download, preview and apply fonts</string>
+    <string name="goal_settings_section_path">%1$s - %2$s</string>
+    <string name="goal_settings_appearance_path">%1$s - %2$s - %3$s</string>
+</resources>

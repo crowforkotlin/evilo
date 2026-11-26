@@ -1,0 +1,28 @@
+<resources>
+    <string name="settings_experience_about">关于</string>
+    <string name="settings_experience_browse_summary">显示方式、内容过滤与媒体类型</string>
+    <string name="settings_experience_plugins_summary">插件来源、安装管理与更新</string>
+    <string name="settings_experience_images_summary">图片适配、预览与缓存</string>
+    <string name="settings_experience_appearance_summary">主题、颜色与应用字体</string>
+    <string name="settings_experience_fonts_summary">下载并选择应用字体</string>
+    <string name="settings_experience_security_summary">签名验证与网络权限</string>
+    <string name="settings_experience_signature_title">安装确认</string>
+    <string name="settings_experience_signature_summary">安装前确认发布者、版本与所需权限</string>
+    <string name="settings_experience_network_title">网络访问</string>
+    <string name="settings_experience_network_summary">插件仅使用已批准地址，HTTP 需要明确同意</string>
+    <string name="settings_experience_about_summary">应用版本、项目与开源许可证</string>
+    <string name="settings_experience_sources_count">%1$d 个已启用来源</string>
+    <string name="settings_experience_sources_summary">管理插件来源</string>
+    <string name="settings_experience_installations_summary">管理已安装插件</string>
+    <string name="settings_experience_installations_count">%1$d 个安装记录</string>
+    <string name="settings_experience_updates_action">检查更新</string>
+    <string name="settings_experience_updates_summary">检查已启用来源，不自动安装更新</string>
+    <string name="settings_experience_app_version">版本 %1$s</string>
+    <string name="settings_experience_open_source">开源库</string>
+    <string name="settings_experience_open_source_summary">evilo 使用的开源库与许可证</string>
+    <string name="settings_experience_libraries_loading">正在读取许可证…</string>
+    <string name="settings_experience_libraries_error">无法读取许可证信息</string>
+    <string name="settings_experience_libraries_empty">尚未生成开源库信息</string>
+    <string name="settings_experience_license_missing">未包含许可证正文</string>
+    <string name="settings_experience_license_link">查看许可证</string>
+</resources>

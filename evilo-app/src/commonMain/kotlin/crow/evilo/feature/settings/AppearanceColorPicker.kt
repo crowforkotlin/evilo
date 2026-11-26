@@ -49,6 +49,7 @@ import crow.evilo.app.resources.*
 import crow.evilo.appearance.AppearanceSettings
 import crow.evilo.appearance.CustomThemeColors
 import crow.evilo.ui.EviloIcons
+import crow.evilo.ui.EviloAnimatedText
 import crow.evilo.ui.EviloLayout
 import crow.evilo.ui.EviloSpacing
 import crow.evilo.ui.themeForeground
@@ -109,7 +110,7 @@ internal fun AppearanceCustomColorsEditor(
             }
         }
         if (editing) {
-            Text(stringResource(Res.string.appearance_editing_color, labels[slot]), style = MaterialTheme.typography.titleSmall)
+            EviloAnimatedText(stringResource(Res.string.appearance_editing_color, labels[slot]), style = MaterialTheme.typography.titleSmall)
             key(slot) { AppearanceHsvPicker(values[slot], enabled) { onColorChange(slot, it) } }
         } else TextButton(onClick = { editing = true }, enabled = enabled) {
             Text(stringResource(Res.string.appearance_edit_colors))
@@ -168,7 +169,7 @@ private fun AppearanceColorSlider(
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Text(description, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        EviloAnimatedText(description, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     val outline = MaterialTheme.colorScheme.outline
     Box(Modifier.fillMaxWidth().height(EviloLayout.MinimumTouchTarget).drawBehind {

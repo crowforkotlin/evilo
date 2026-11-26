@@ -10,4 +10,4 @@ internal expect fun platformDynamicColorScheme(dark: Boolean): ColorScheme?
 internal expect fun platformSupportsDynamicColors(): Boolean
 
 @Composable
-internal expect fun platformThemeApplied(dark: Boolean)
+internal expect fun platformThemeApplied(dark: Boolean, statusBarDark: Boolean = dark)

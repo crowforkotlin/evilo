@@ -1,0 +1,13 @@
+<resources>
+    <string name="appearance_theme_applied">已应用的主题</string>
+    <string name="appearance_preset_black">纯黑</string>
+    <string name="appearance_preset_white">纯白</string>
+    <string name="appearance_preset_ocean">海洋</string>
+    <string name="appearance_preset_rose">玫瑰</string>
+    <string name="appearance_preset_sunset">落日</string>
+    <string name="appearance_preset_forest">森林</string>
+    <string name="appearance_preset_amber">琥珀</string>
+    <string name="appearance_preset_arctic">冰蓝</string>
+    <string name="appearance_preset_plum">梅紫</string>
+    <string name="appearance_preset_sand">沙岩</string>
+</resources>

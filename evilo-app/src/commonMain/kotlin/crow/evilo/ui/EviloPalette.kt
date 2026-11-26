@@ -8,25 +8,37 @@ import crow.evilo.appearance.CustomThemeColors
 import crow.evilo.appearance.ThemePreset
 import kotlin.math.pow
 
-/** Preset names follow the read-only Mihon reference; these RGB accents are app-owned. */
+/** Curated, app-owned RGB palettes; no DMS palette source was supplied. */
 internal fun presetThemeColors(preset: ThemePreset): CustomThemeColors = when (preset) {
-    ThemePreset.GREEN_APPLE -> CustomThemeColors(0x386A20, 0x57624B, 0x386568)
-    ThemePreset.LAVENDER -> CustomThemeColors(0x6750A4, 0x625B71, 0x7D5260)
-    ThemePreset.MIDNIGHT_DUSK -> CustomThemeColors(0x475D92, 0x595E71, 0x76546F)
+    ThemePreset.GREEN_APPLE -> CustomThemeColors(0x386A20, 0x53643D, 0x166B70)
+    ThemePreset.LAVENDER -> CustomThemeColors(0x6750A4, 0x775582, 0x9A405D)
+    ThemePreset.MIDNIGHT_DUSK -> CustomThemeColors(0x475D92, 0x5D537B, 0x98516F)
     ThemePreset.MONOCHROME -> CustomThemeColors(0x505050, 0x5E5E5E, 0x666666)
+    // Historical enum slots stay decodable, but both now use the single Default palette.
+    ThemePreset.BLACK, ThemePreset.WHITE -> presetThemeColors(ThemePreset.MONOCHROME)
+    ThemePreset.OCEAN -> CustomThemeColors(0x00639A, 0x006D77, 0x7650A0)
+    ThemePreset.ROSE -> CustomThemeColors(0xA33362, 0x80536D, 0x8D571D)
+    ThemePreset.SUNSET -> CustomThemeColors(0xA94322, 0x96536D, 0x775B00)
+    ThemePreset.FOREST -> CustomThemeColors(0x236847, 0x486B32, 0x90602E)
+    ThemePreset.AMBER -> CustomThemeColors(0x895200, 0x6B6428, 0x9A453C)
+    ThemePreset.ARCTIC -> CustomThemeColors(0x006A79, 0x44618C, 0x6C569A)
+    ThemePreset.PLUM -> CustomThemeColors(0x853D89, 0x9A445A, 0x4F648E)
+    ThemePreset.SAND -> CustomThemeColors(0x806044, 0x686438, 0x356D70)
     else -> CustomThemeColors()
 }
 
 internal fun eviloColorScheme(dark: Boolean, settings: AppearanceSettings = AppearanceSettings()): ColorScheme {
-    val base = eviloBaseColorScheme(dark)
-    // Dynamic color is resolved by the platform; its portable and pre-Android-12 fallback is teal.
-    if (settings.preset == ThemePreset.TEAL || settings.preset == ThemePreset.DYNAMIC) return base
+    val default = eviloBaseColorScheme(dark)
+    // Retain explicitly saved teal and the dynamic preference's portable teal fallback.
+    // New-install AppearanceSettings defaults to MONOCHROME.
+    if (settings.preset == ThemePreset.TEAL || settings.preset == ThemePreset.DYNAMIC) return default
     val colors = if (settings.preset == ThemePreset.CUSTOM) settings.customColors else presetThemeColors(settings.preset)
+    val base = if (settings.preset == ThemePreset.CUSTOM) default else presetNeutralScheme(default, dark, settings.preset, colors.primary)
     fun rgb(value: Int) = Color(0xFF000000L or value.toLong())
-    fun container(value: Int) = lerp(if (dark) Color.Black else Color.White, rgb(value), if (dark) 0.28f else 0.16f)
-    val primary = themeAccent(colors.primary, dark)
-    val secondary = themeAccent(colors.secondary, dark)
-    val tertiary = themeAccent(colors.tertiary, dark)
+    fun container(value: Int) = lerp(if (dark) Color.Black else Color.White, rgb(value), if (dark) 0.32f else 0.2f)
+    val primary = themeAccent(colors.primary, dark, base)
+    val secondary = themeAccent(colors.secondary, dark, base)
+    val tertiary = themeAccent(colors.tertiary, dark, base)
     val primaryContainer = container(colors.primary)
     val secondaryContainer = container(colors.secondary)
     val tertiaryContainer = container(colors.tertiary)
@@ -38,15 +50,43 @@ internal fun eviloColorScheme(dark: Boolean, settings: AppearanceSettings = Appe
         tertiary = tertiary, onTertiary = themeForeground(tertiary),
         tertiaryContainer = tertiaryContainer, onTertiaryContainer = themeForeground(tertiaryContainer),
         surfaceTint = primary,
-        inversePrimary = themeAccent(colors.primary, !dark),
+        inversePrimary = themeAccent(colors.primary, !dark, eviloBaseColorScheme(!dark)),
     )
 }
 
-private fun themeAccent(value: Int, dark: Boolean): Color {
+/** Subtle neutral tints separate presets without turning every surface into an accent. */
+private fun presetNeutralScheme(base: ColorScheme, dark: Boolean, preset: ThemePreset, seed: Int): ColorScheme {
+    val achromatic = preset == ThemePreset.BLACK || preset == ThemePreset.WHITE || preset == ThemePreset.MONOCHROME
+    val tint = Color(0xFF000000L or seed.toLong())
+    fun neutral(tone: Float): Color = lerp(Color(tone, tone, tone), tint, if (achromatic) 0f else 0.035f)
+    val background = neutral(if (dark) 0.06f else 0.98f)
+    val surface = neutral(if (dark) 0.08f else 1f)
+    val lowest = neutral(if (dark) 0.04f else 1f)
+    val low = neutral(if (dark) 0.10f else 0.96f)
+    val container = neutral(if (dark) 0.13f else 0.93f)
+    val high = neutral(if (dark) 0.17f else 0.90f)
+    val highest = neutral(if (dark) 0.21f else 0.87f)
+    val onSurface = neutral(if (dark) 0.92f else 0.12f)
+    val onVariant = neutral(if (dark) 0.77f else 0.34f)
+    return base.copy(
+        background = background, onBackground = onSurface,
+        surface = surface, onSurface = onSurface,
+        surfaceVariant = high, onSurfaceVariant = onVariant,
+        surfaceContainerLowest = lowest, surfaceContainerLow = low,
+        surfaceContainer = container, surfaceContainerHigh = high, surfaceContainerHighest = highest,
+        surfaceBright = if (dark) highest else surface,
+        surfaceDim = if (dark) background else highest,
+        outline = neutral(if (dark) 0.58f else 0.46f),
+        outlineVariant = neutral(if (dark) 0.28f else 0.83f),
+        inverseSurface = neutral(if (dark) 0.92f else 0.18f),
+        inverseOnSurface = neutral(if (dark) 0.18f else 0.96f),
+    )
+}
+
+private fun themeAccent(value: Int, dark: Boolean, base: ColorScheme): Color {
     val seed = Color(0xFF000000L or value.toLong())
     val foreground = if (dark) Color.Black else Color.White
     val target = if (dark) Color.White else Color.Black
-    val base = eviloBaseColorScheme(dark)
     val surfaces = listOf(base.background, base.surface, base.surfaceContainerLowest,
         base.surfaceContainerLow, base.surfaceContainer, base.surfaceContainerHigh, base.surfaceContainerHighest)
     var result = seed

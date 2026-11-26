@@ -46,6 +46,11 @@ import crow.evilo.app.resources.app_loading
 import crow.evilo.app.resources.app_retry
 import crow.evilo.feature.browse.PluginHome
 import crow.evilo.feature.browse.PluginHomeIntent
+import crow.evilo.feature.reader.LocalReaderThemeOwner
+import crow.evilo.feature.reader.ReaderBackground
+import crow.evilo.feature.reader.ReaderThemeOwner
+import crow.evilo.feature.reader.readerSystemBarsDark
+import androidx.compose.runtime.key
 import crow.evilo.ui.EviloLayout
 import crow.evilo.ui.EviloMotion
 import crow.evilo.ui.EviloSpacing
@@ -109,14 +114,27 @@ fun App(debugDiagnostics: Boolean = platformDebugDiagnostics(), contentReady: Bo
     val currentEnvironment = environment
     val fontState = currentEnvironment?.fonts?.state?.collectAsState()?.value
     val fontId = fontState?.selectedId ?: FontCatalog.SYSTEM_ID
-    val family = currentEnvironment?.fontLoader?.family(fontId) ?: FontFamily.Default
+    val family = remember(currentEnvironment, fontId, fontState?.selectedFont) {
+        fontState?.selectedFont?.let { currentEnvironment?.fontLoader?.family(it) } ?: FontFamily.Default
+    }
     val appearanceState = currentEnvironment?.appearance?.state?.collectAsState()?.value
     val appearance = appearanceState?.settings ?: crow.evilo.appearance.AppearanceSettings()
+    val readerThemeOwner = remember(currentEnvironment) { ReaderThemeOwner() }
+    val homeState = key(currentEnvironment) { currentEnvironment?.home?.state?.collectAsState()?.value }
+    val readerBackground = key(currentEnvironment) {
+        currentEnvironment?.readerSettings?.state?.collectAsState()?.value?.settings?.background
+            ?: ReaderBackground.THEME
+    }
     EviloThemeRevealHost(appearance, appearanceState?.revision ?: 0L, appearanceState?.saving == true) {
-    EviloTheme(fontFamily = family, fontWeight = FontWeight(FontCatalog.find(fontId)?.weight ?: 400), appearance = appearance) {
-    CompositionLocalProvider(LocalEviloSearchHistory provides currentEnvironment?.searchHistory) {
+    EviloTheme(fontFamily = family, fontWeight = FontWeight(fontState?.selectedFont?.weight ?: 400), appearance = appearance) {
+    CompositionLocalProvider(LocalEviloSearchHistory provides currentEnvironment?.searchHistory,
+        LocalReaderThemeOwner provides readerThemeOwner) {
     EviloFullscreenOverlayHost {
-        platformThemeApplied(LocalEviloDarkTheme.current)
+        // Resolve the current route, not animated outgoing page effects, and restore app mode on leave.
+        val barsDark = readerSystemBarsDark(readerThemeOwner,
+            homeState.takeIf { contentReady }, readerBackground, LocalEviloDarkTheme.current)
+        platformThemeApplied(barsDark, statusBarDark = barsDark ||
+            crow.evilo.feature.reader.readerCoverStatusBar(readerThemeOwner, homeState.takeIf { contentReady }))
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surfaceContainerLow,
                 MaterialTheme.colorScheme.background)))) {

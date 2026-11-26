@@ -40,6 +40,9 @@ fun eviloCoreModule(
     single { EviloPreferencesRepository(get()) }
     single { AppearanceSettingsStore(get<EviloPreferencesRepository>(), appScope) }
     single { ReaderSettingsStore(get<EviloPreferencesRepository>(), appScope) }
+    single { crow.evilo.feature.reader.ImageSettingsStore(get<EviloPreferencesRepository>(), appScope) }
+    single { crow.evilo.feature.reader.ReaderExperienceStore(get<EviloPreferencesRepository>(), appScope) }
+    single { crow.evilo.feature.reader.CatalogDisplaySettingsStore(get<EviloPreferencesRepository>(), appScope) }
     single { SearchHistoryStore(get<EviloPreferencesRepository>(), appScope) }
     single { createEviloHttpClient() }
     single { BoundedHttpTransport(get()) }

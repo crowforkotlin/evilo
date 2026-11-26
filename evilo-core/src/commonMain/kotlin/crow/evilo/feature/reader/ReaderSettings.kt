@@ -3,6 +3,7 @@
 package crow.evilo.feature.reader
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.protobuf.ProtoNumber
 
@@ -18,6 +19,16 @@ enum class ReaderFit { PAGE, WIDTH }
 @Serializable
 enum class ReaderBackground { THEME, LIGHT, DARK }
 
+@Serializable
+enum class ReaderSpread { SINGLE, DOUBLE, FIRST_PAGE_ALONE }
+
+/** Reversible viewport crop, never a modification of exported image bytes. */
+@Serializable
+enum class ReaderCrop { NONE, EDGE }
+
+@Serializable
+enum class ReaderOrientation { SYSTEM, PORTRAIT, LANDSCAPE }
+
 /** Host-owned preferences, separate from plugin storage and reading progress. */
 @Serializable
 data class ReaderSettings(
@@ -29,11 +40,25 @@ data class ReaderSettings(
     @ProtoNumber(6) val textSizeSp: Int = 18,
     @ProtoNumber(7) val textLineHeightPercent: Int = 150,
     @ProtoNumber(8) val textMarginDp: Int = 24,
+    @ProtoNumber(9) val paragraphSpacingDp: Int = 8,
+    @ProtoNumber(10) val spread: ReaderSpread = ReaderSpread.SINGLE,
+    @ProtoNumber(11) val crop: ReaderCrop = ReaderCrop.NONE,
+    @ProtoNumber(12) val pageGapDp: Int = 0,
+    @ProtoNumber(13) val keepScreenOn: Boolean = false,
+    @ProtoNumber(14) val orientation: ReaderOrientation = ReaderOrientation.SYSTEM,
+    @ProtoNumber(15) val volumeKeyNavigation: Boolean = false,
+    /** Null follows the prior platform brightness; 1..100 is reader-only. */
+    // Protobuf cannot encode null optional properties, even with encodeDefaults enabled.
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    @ProtoNumber(16) val brightnessPercent: Int? = null,
 ) {
     fun normalized(): ReaderSettings = copy(
         textSizeSp = textSizeSp.coerceIn(14, 32),
         textLineHeightPercent = textLineHeightPercent.coerceIn(120, 200),
         textMarginDp = textMarginDp.coerceIn(8, 48),
+        paragraphSpacingDp = paragraphSpacingDp.coerceIn(0, 32),
+        pageGapDp = pageGapDp.coerceIn(0, 32),
+        brightnessPercent = brightnessPercent?.coerceIn(1, 100),
     )
 }
 

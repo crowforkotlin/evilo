@@ -1,0 +1,9 @@
+<resources>
+    <string name="detail_settings_title">Work details display</string>
+    <string name="detail_settings_scope">Preference scope</string>
+    <string name="detail_settings_header">Details header</string>
+    <string name="detail_settings_header_hint">Choose a full-width cover or a compact cover beside the title, author and source</string>
+    <string name="detail_settings_full_width">Full-width cover</string>
+    <string name="detail_settings_compact">Compact cover</string>
+    <string name="detail_settings_source">Source: %1$s</string>
+</resources>

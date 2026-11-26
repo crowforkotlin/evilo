@@ -55,7 +55,7 @@ internal class AppStorage(
     }
 
     companion object {
-        fun preview() = AppStorage(MemoryDataStore(EviloPreferences()), MemoryPluginCatalogStore(), MemoryPluginManifestCache())
+        fun preview() = AppStorage(MemoryDataStore(EviloPreferencesCodec.fresh()), MemoryPluginCatalogStore(), MemoryPluginManifestCache())
     }
 }
 
@@ -86,7 +86,7 @@ internal suspend fun createAppStorage(
 }
 
 internal object EviloPreferencesSerializer : OkioSerializer<EviloPreferences> {
-    override val defaultValue = EviloPreferences()
+    override val defaultValue = EviloPreferencesCodec.fresh()
 
     override suspend fun readFrom(source: BufferedSource): EviloPreferences {
         val buffer = Buffer()

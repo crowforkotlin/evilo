@@ -1,0 +1,17 @@
+<resources>
+    <string name="catalog_display_title">目录显示</string>
+    <string name="catalog_display_done">完成</string>
+    <string name="catalog_display_global">应用全局配置</string>
+    <string name="catalog_display_global_hint">修改会应用到使用全局配置的插件</string>
+    <string name="catalog_display_plugin_hint">修改仅应用到当前来源的此插件</string>
+    <string name="catalog_display_layout">显示方式</string>
+    <string name="catalog_display_grid">网格</string>
+    <string name="catalog_display_list">列表</string>
+    <string name="catalog_display_columns">每行卡片数</string>
+    <string name="catalog_display_column_count">%1$d 列</string>
+    <string name="catalog_display_preload">封面预加载</string>
+    <string name="catalog_display_preload_hint">预加载可见作品后方的少量封面，不加载下一页目录</string>
+    <string name="catalog_display_preload_off">关闭</string>
+    <string name="catalog_display_preload_count">%1$d 张</string>
+    <string name="catalog_failure_detail">请求错误</string>
+</resources>

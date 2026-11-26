@@ -58,6 +58,21 @@ import kotlin.test.assertTrue
 
 class EviloImagesTest {
     @Test
+    fun imageBudgetAndClearChangeTheActualLoaderCache() = runTest {
+        val fixture = ImageFixture()
+        try {
+            val cache = assertNotNull(fixture.images.loader.memoryCache)
+            assertEquals(32L * 1024 * 1024, cache.maxSize)
+            fixture.images.setMemoryBudget(16)
+            assertEquals(16L * 1024 * 1024, cache.maxSize)
+            fixture.images.clearMemoryCache()
+            assertEquals(0L, cache.size)
+            assertEquals(0L, fixture.images.cacheUsage.value)
+            assertFailsWith<IllegalArgumentException> { fixture.images.setMemoryBudget(1024) }
+        } finally { fixture.close() }
+    }
+
+    @Test
     fun blankUrlsAreMissingRequestsAndRetriesUseWriteOnlyMemoryPolicy() = runTest {
         val fixture = ImageFixture()
         val session = ImageSession()
@@ -74,6 +89,36 @@ class EviloImagesTest {
             val firstResult = fixture.intercept(first) { fixture.cachedResult(it) }
             val retryResult = fixture.intercept(retry) { fixture.cachedResult(it) }
             assertEquals(firstResult.request.memoryCacheKey, retryResult.request.memoryCacheKey)
+        } finally { fixture.close() }
+    }
+
+    @Test
+    fun firstPreviewReusesAnApprovedFullPageOnlyForTheSameRetryGeneration() = runTest {
+        val fixture = ImageFixture()
+        val session = ImageSession()
+        try {
+            val scope = fixture.images.sessionImages(session)
+            val page = assertNotNull(scope.request(URL, emptyMap(), attempt = 1))
+            val full = fixture.intercept(page) { request ->
+                fixture.cachedResult(request).copy(dataSource = DataSource.NETWORK)
+            } as SuccessResult
+            var previewLoads = 0
+            fun preview(attempt: Int) = assertNotNull(scope.request(URL, emptyMap(), attempt)).newBuilder()
+                .memoryCacheKeyExtra("reader-preview", "240x360:v1:$attempt")
+                .memoryCachePolicy(CachePolicy.ENABLED).build()
+            val cached = fixture.intercept(preview(1)) { previewLoads++; fixture.cachedResult(it) } as SuccessResult
+            assertEquals(0, previewLoads)
+            assertSame(full.image, cached.image)
+            assertEquals(DataSource.MEMORY_CACHE, cached.dataSource)
+            assertEquals(4, session.approvals)
+            fixture.intercept(preview(2)) { previewLoads++; fixture.cachedResult(it) }
+            assertEquals(1, previewLoads)
+            session.allowed = false
+            assertFailsWith<NetworkPolicyException> {
+                fixture.intercept(preview(1)) { error("Rejected preview must not reach the engine.") }
+            }
+            scope.close()
+            assertTrue(assertNotNull(fixture.images.loader.memoryCache).keys.isEmpty())
         } finally { fixture.close() }
     }
 

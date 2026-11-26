@@ -15,6 +15,7 @@ import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import coil3.request.crossfade
 import coil3.request.maxBitmapSize
+import coil3.request.transformations
 import coil3.size.Size
 import crow.evilo.feature.reader.MediaSourceSession
 import crow.evilo.feature.reader.PluginImageLimitException
@@ -43,6 +44,20 @@ internal class EviloImages(
     private var nextSession = 0L
     private var closed = false
     private val cache = MemoryCache.Builder().maxSizeBytes(32L * 1024 * 1024).weakReferencesEnabled(false).build()
+    internal val transfers = ImageTransfers()
+    private val mutableCacheUsage = MutableStateFlow(0L)
+    val cacheUsage = mutableCacheUsage.asStateFlow()
+    fun setMemoryBudget(mebibytes: Int) {
+        require(mebibytes in listOf(16, 32, 64))
+        cache.maxSize = mebibytes.toLong() * 1024 * 1024
+        mutableCacheUsage.value = cache.size
+    }
+    fun clearMemoryCache() { cache.clear(); mutableCacheUsage.value = cache.size }
+    fun refreshCacheUsage() { mutableCacheUsage.value = cache.size }
+    internal fun loadState(request: ImageRequest): kotlinx.coroutines.flow.StateFlow<ImageLoadState>? {
+        val data = request.data as? EviloImageData ?: return null
+        return transfers.observe(data.transferKey(), data.url)
+    }
 
     val loader: ImageLoader = ImageLoader.Builder(context)
         .memoryCache(cache)
@@ -55,13 +70,19 @@ internal class EviloImages(
             add(Interceptor { chain ->
                 ensureOpen()
                 val data = chain.request.data as? EviloImageData ?: error("An approved evilo image request is required.")
-                if (data is MediaImageData) data.session.withRequest { loadApproved(chain, data) }
-                else loadApproved(chain, data)
+                try {
+                    if (data is MediaImageData) data.session.withRequest { loadApproved(chain, data) }
+                    else loadApproved(chain, data)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (failure: Exception) { runCatching { transfers.failed(data.transferKey(), data.url, failure) }; throw failure }
             })
             add(Fetcher.Factory<EviloImageData> { data, options, _ ->
                 Fetcher {
                     ensureOpen()
-                    val bytes = data.bytes(transport)
+                    val lease = currentCoroutineContext()[ImageDecodeLease]
+                    val original = transfers.obtain(data.transferKey(), data.url, data.speculative,
+                        retainUntilDecoded = lease?.let { owner -> { release -> owner.retain(release) } }) { progress -> data.bytes(transport, progress) }
+                    val bytes = original.bytes
                     currentCoroutineContext().ensureActive()
                     ensureOpen()
                     data.approve()
@@ -75,7 +96,7 @@ internal class EviloImages(
         .build()
 
     fun iconRequest(url: String, allowHttp: Boolean, attempt: Int = 0): ImageRequest? =
-        url.takeIf { it.isNotBlank() }?.let { request(CatalogImageData(it, allowHttp, attempt)) }
+        url.takeIf { it.isNotBlank() }?.let { request(CatalogImageData(this, it, allowHttp, attempt)) }
 
     fun sessionImages(session: MediaSourceSession): SessionImages = lock.withLock {
         if (closed) throw PluginSessionClosedException()
@@ -85,7 +106,7 @@ internal class EviloImages(
 
     internal fun request(data: EviloImageData, naturalSize: Boolean = false): ImageRequest = ImageRequest.Builder(context)
         .data(data)
-        // EviloAsyncImage owns the cover-only fade; Coil must not also fade icons or reader pages.
+        // EviloAsyncImage owns the per-image fade; Coil must not add a second fade.
         .crossfade(false)
         .diskCachePolicy(CachePolicy.DISABLED)
         .memoryCachePolicy(if (data.attempt > 0) CachePolicy.WRITE_ONLY else CachePolicy.ENABLED)
@@ -95,17 +116,39 @@ internal class EviloImages(
 
     private suspend fun loadApproved(chain: Interceptor.Chain, data: EviloImageData): ImageResult {
         val approved = data.approve()
+        val primaryKey = data.cachePrefix + imageCacheDigest(approved)
         val request = chain.request.newBuilder()
-            .memoryCacheKey(data.cachePrefix + imageCacheDigest(approved))
+            .memoryCacheKey(primaryKey)
             .diskCachePolicy(CachePolicy.DISABLED)
             .build()
-        val result = chain.withRequest(request).proceed()
+        val preview = request.memoryCacheKeyExtras[READER_PREVIEW_CACHE_EXTRA]
+        // A previously displayed full page can serve its first preview without another
+        // download or decode. Approval, session and retry generation must all match.
+        val fullPageKey = MemoryCache.Key(primaryKey)
+        val fullPage = if (data is MediaImageData && request.memoryCachePolicy.readEnabled &&
+            request.transformations.isEmpty() && preview != null && preview.substringBeforeLast(':') == "240x360:v1" &&
+            preview.substringAfterLast(':').toIntOrNull() == data.attempt) cache[fullPageKey]
+                ?.takeIf { it.extras[IMAGE_RETRY_CACHE_EXTRA] == data.attempt } else null
+        val lease = ImageDecodeLease()
+        val result = if (fullPage != null) SuccessResult(image = fullPage.image, request = request,
+            dataSource = DataSource.MEMORY_CACHE, memoryCacheKey = fullPageKey,
+            isSampled = fullPage.extras["coil#is_sampled"] as? Boolean ?: false)
+        else try { withContext(lease) { chain.withRequest(request).proceed() } }
+            finally { lease.close() }
         try {
             currentCoroutineContext().ensureActive()
             ensureOpen()
             data.approve()
-            if (result is SuccessResult)
+            if (result is SuccessResult) {
                 requirePluginDimensions(result.image.width, result.image.height, data.limits.maxDimension, data.limits.maxPixels)
+                if (result.dataSource != DataSource.MEMORY_CACHE && preview == null) {
+                    result.memoryCacheKey?.let { key -> cache[key]?.let { value ->
+                        cache[key] = value.copy(extras = value.extras + (IMAGE_RETRY_CACHE_EXTRA to data.attempt))
+                    } }
+                }
+                transfers.decoded(data.transferKey(), data.url)
+            } else if (result is coil3.request.ErrorResult) transfers.failed(data.transferKey(), data.url, result.throwable)
+            refreshCacheUsage()
         } catch (failure: Throwable) {
             if (result is SuccessResult) result.memoryCacheKey?.let(cache::remove)
             throw failure
@@ -113,11 +156,15 @@ internal class EviloImages(
         return result
     }
 
+    internal fun transportForImages() = transport
+
     internal fun ensureOpen() = lock.withLock { if (closed) throw PluginSessionClosedException() }
 
     internal fun release(session: SessionImages, prefix: String) {
         lock.withLock { sessions -= session }
         cache.keys.filter { it.key.startsWith(prefix) }.forEach(cache::remove)
+        transfers.release(prefix)
+        refreshCacheUsage()
     }
 
     fun close() {
@@ -127,6 +174,7 @@ internal class EviloImages(
             sessions.toList().also { sessions.clear() }
         } ?: return
         active.forEach(SessionImages::close)
+        transfers.close()
         loader.shutdown()
     }
 }
@@ -153,9 +201,28 @@ internal class SessionImages internal constructor(
         catch (failure: PluginSessionClosedException) { close(); throw failure }
     }
 
-    internal suspend fun bytes(url: String, headers: Map<String, String>): ByteArray {
+    internal suspend fun bytes(url: String, headers: Map<String, String>, progress: (crow.evilo.network.ktor.HttpTransferProgress) -> Unit): ByteArray {
         val approved = approve(url, headers)
-        return session.imageBytes(approved.url, approved.headers)
+        return session.imageBytes(approved.url, approved.headers, progress)
+    }
+
+    fun loadState(request: ImageRequest) = images.loadState(request)
+    fun approveOriginal(request: ImageRequest) {
+        val data = request.data as? MediaImageData ?: error("An approved reader image is required.")
+        require(data.session === this)
+        data.approve()
+    }
+    suspend fun original(request: ImageRequest): OriginalImage = withRequest {
+        val data = request.data as? MediaImageData ?: error("An approved reader image is required.")
+        require(data.session === this)
+        data.approve()
+        images.transfers.obtain(data.transferKey(), data.url, false) { progress -> data.bytes(images.transportForImages(), progress) }
+            .also { data.approve() }
+    }
+    fun lookaheadRequest(request: ImageRequest): ImageRequest {
+        val data = request.data as? MediaImageData ?: error("An approved reader image is required.")
+        require(data.session === this)
+        return request.newBuilder().data(data.copy(speculative = true)).build()
     }
 
     internal suspend fun <T> withRequest(block: suspend () -> T): T {
@@ -190,27 +257,42 @@ internal sealed interface EviloImageData {
     val limits: PluginImageLimits
     val cachePrefix: String
     val attempt: Int
+    val url: String
+    val speculative: Boolean get() = false
     fun approve(): SourceRequest
-    suspend fun bytes(transport: BoundedHttpTransport): ByteArray
+    fun transferKey() = cachePrefix + imageCacheDigest(SourceRequest(url = url, headers = identityHeaders)) + ":$attempt"
+    val identityHeaders: Map<String, String> get() = emptyMap()
+    suspend fun bytes(transport: BoundedHttpTransport, progress: (crow.evilo.network.ktor.HttpTransferProgress) -> Unit): ByteArray
 }
 
-private data class CatalogImageData(val url: String, val allowHttp: Boolean, override val attempt: Int) : EviloImageData {
+private data class CatalogImageData(val owner: EviloImages, override val url: String, val allowHttp: Boolean, override val attempt: Int) : EviloImageData {
     override val limits get() = ICON_LIMITS
     override val cachePrefix get() = "catalog:$allowHttp:"
     override fun approve() = SourceRequest(url = PluginUrlPolicy.check(url, allowHttp).toString())
-    override suspend fun bytes(transport: BoundedHttpTransport): ByteArray {
-        val response = transport.fetch(approve(), limits.maxBytes)
+    override suspend fun bytes(transport: BoundedHttpTransport, progress: (crow.evilo.network.ktor.HttpTransferProgress) -> Unit): ByteArray {
+        val response = transport.fetch(approve(), limits.maxBytes, progress)
         if (response.statusCode !in 200..299) throw HttpStatusException(response.statusCode)
         return response.bytes
     }
 }
 
-private data class MediaImageData(val session: SessionImages, val url: String, val headers: Map<String, String>, override val attempt: Int) : EviloImageData {
+private data class MediaImageData(val session: SessionImages, override val url: String, val headers: Map<String, String>, override val attempt: Int, override val speculative: Boolean = false) : EviloImageData {
     override val limits get() = MEDIA_LIMITS
     override val cachePrefix get() = session.cachePrefix
+    override val identityHeaders get() = headers
     override fun approve() = session.approve(url, headers)
-    override suspend fun bytes(transport: BoundedHttpTransport) = session.bytes(url, headers)
+    override suspend fun bytes(transport: BoundedHttpTransport, progress: (crow.evilo.network.ktor.HttpTransferProgress) -> Unit) = session.bytes(url, headers, progress)
 }
+
+internal fun imageRequestLoadState(request: ImageRequest?): kotlinx.coroutines.flow.StateFlow<ImageLoadState>? =
+    when (val data = request?.data) {
+        is MediaImageData -> data.session.loadState(request)
+        is CatalogImageData -> data.owner.loadState(request)
+        else -> null
+    }
+
+private const val READER_PREVIEW_CACHE_EXTRA = "reader-preview"
+private const val IMAGE_RETRY_CACHE_EXTRA = "evilo:image-attempt"
 
 private val ICON_LIMITS = PluginImageLimits(1024 * 1024, 512, 512L * 512)
 private val MEDIA_LIMITS = PluginImageLimits(16 * 1024 * 1024, 16_384, 32L * 1024 * 1024)

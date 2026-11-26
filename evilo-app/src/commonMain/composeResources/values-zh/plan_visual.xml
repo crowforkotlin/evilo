@@ -1,0 +1,5 @@
+<resources>
+    <string name="plan_visual_search_submit">搜索</string>
+    <string name="plan_visual_search_close">关闭搜索</string>
+    <string name="plan_visual_history_search">搜索 %1$s</string>
+</resources>

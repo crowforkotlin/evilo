@@ -3,13 +3,16 @@ package crow.evilo.network.ktor
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpRequestTimeoutException
+import io.ktor.client.plugins.timeout
+import io.ktor.client.network.sockets.ConnectTimeoutException
+import io.ktor.client.network.sockets.SocketTimeoutException
 import crow.evilo.plugin.api.SourceRequest
 import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
-import io.ktor.http.takeFrom
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.CancellationException
@@ -53,9 +56,9 @@ class BoundedHttpTransport(
         return fetch(SourceRequest(url = url, headers = headers), maxBytes)
     }
 
-    suspend fun fetch(request: SourceRequest, maxBytes: Int): HttpByteResponse {
+    suspend fun fetch(request: SourceRequest, maxBytes: Int, onProgress: (HttpTransferProgress) -> Unit = {}): HttpByteResponse {
         val buffer = Buffer()
-        val status = stream(request, maxBytes.toLong()) { bytes, offset, size -> buffer.write(bytes, offset, size) }
+        val status = stream(request, maxBytes.toLong(), onProgress = onProgress) { bytes, offset, size -> buffer.write(bytes, offset, size) }
         return HttpByteResponse(status.statusCode, status.headers, buffer.readByteArray())
     }
 
@@ -71,25 +74,55 @@ class BoundedHttpTransport(
     /** Host-owned assets may opt into a small, explicitly approved redirect chain.
      * Existing fetch/stream callers still reject every redirect. No credentials are forwarded.
      */
+    suspend fun download(url: String, maxBytes: Int, approveUrl: (String) -> Boolean, progress: (Long) -> Unit): ByteArray =
+        download(url, maxBytes, approveUrl, FontDownloadOperation.FILE, progress)
+
     suspend fun download(
         url: String,
         maxBytes: Int,
         approveUrl: (String) -> Boolean,
+        operation: FontDownloadOperation,
         progress: (Long) -> Unit,
     ): ByteArray {
+        // The store's mirror deadline must not be undercut by the ordinary 30-second
+        // transport/Ktor deadline. Socket timeout measures inactivity, not total body time.
+        val assetTimeoutMillis = if (operation == FontDownloadOperation.FILE) 120_000L else 30_000L
         var currentUrl = url
         repeat(4) { hop ->
-            require(approveUrl(currentUrl)) { "Font download URL is not approved." }
+            val approved = try { approveUrl(currentUrl) } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { false }
+            if (!approved) throw FontDownloadException(operation, hop, redactedHttpOrigin(currentUrl), FontDownloadRule.URL_POLICY)
             val buffer = Buffer()
-            val response = stream(SourceRequest(url = currentUrl), maxBytes.toLong(), allowRedirect = true) { bytes, offset, size ->
+            val response = try { stream(SourceRequest(url = currentUrl, headers = mapOf("User-Agent" to "evilo")), maxBytes.toLong(),
+                allowRedirect = true, assetTimeoutMillis = assetTimeoutMillis) { bytes, offset, size ->
                 buffer.write(bytes, offset, size)
                 progress(buffer.size)
+            } } catch (cancelled: CancellationException) {
+                // Ktor can cancel just the request with a typed timeout cause. Only
+                // that timeout is recoverable; user/environment cancellation stays cancellation.
+                currentCoroutineContext().ensureActive()
+                val timeoutMillis = fontTimeoutMillis(cancelled, assetTimeoutMillis) ?: throw cancelled
+                throw FontDownloadException(operation, hop, redactedHttpOrigin(currentUrl), FontDownloadRule.TIMEOUT,
+                    timeoutMillis = timeoutMillis)
+            } catch (failure: HttpTransportException) {
+                val timeoutMillis = fontTimeoutMillis(failure, assetTimeoutMillis)
+                throw FontDownloadException(operation, hop, redactedHttpOrigin(currentUrl), when {
+                    failure is HttpDownloadStatusException -> FontDownloadRule.HTTP_STATUS
+                    failure is HttpResponseLimitException -> FontDownloadRule.RESPONSE_LIMIT
+                    timeoutMillis != null -> FontDownloadRule.TIMEOUT
+                    else -> FontDownloadRule.NETWORK
+                }, statusCode = when (failure) {
+                    is HttpDownloadStatusException -> failure.statusCode
+                    is HttpResponseLimitException -> failure.statusCode
+                    else -> null
+                }, timeoutMillis = timeoutMillis)
             }
             if (response.statusCode in 300..399) {
-                check(hop < 3) { "Font download exceeded its redirect limit." }
+                if (hop >= 3) throw FontDownloadException(operation, hop, redactedHttpOrigin(currentUrl), FontDownloadRule.REDIRECT_LIMIT)
                 val location = response.headers.entries.firstOrNull { it.key.equals(HttpHeaders.Location, true) }?.value
-                    ?: error("Font download redirect has no Location header.")
-                currentUrl = io.ktor.http.URLBuilder(io.ktor.http.Url(currentUrl)).takeFrom(location).buildString()
+                    ?: throw FontDownloadException(operation, hop, redactedHttpOrigin(currentUrl), FontDownloadRule.MISSING_LOCATION)
+                currentUrl = try { resolveApprovedAssetRedirect(currentUrl, location) }
+                    catch (_: Exception) { throw FontDownloadException(operation, hop + 1, null, FontDownloadRule.URL_POLICY) }
             } else {
                 check(response.statusCode in 200..299) { "Font download failed: HTTP ${response.statusCode}." }
                 return buffer.readByteArray()
@@ -102,6 +135,8 @@ class BoundedHttpTransport(
         request: SourceRequest,
         maxBytes: Long,
         allowRedirect: Boolean = false,
+        assetTimeoutMillis: Long? = null,
+        onProgress: (HttpTransferProgress) -> Unit = {},
         sink: (ByteArray, Int, Int) -> Unit,
     ): HttpStreamResponse {
         require(maxBytes > 0) { "The HTTP response byte limit must be positive." }
@@ -112,6 +147,13 @@ class BoundedHttpTransport(
                 requests.withPermit {
                     client.prepareRequest(request.url) {
                         method = HttpMethod.parse(request.method)
+                        assetTimeoutMillis?.let { deadline ->
+                            timeout {
+                                requestTimeoutMillis = deadline
+                                connectTimeoutMillis = 30_000
+                                socketTimeoutMillis = 60_000
+                            }
+                        }
                         requestHeaders.forEach { (name, value) -> this.headers.append(name, value) }
                         request.body?.let { setBody(it) }
                     }.execute { response ->
@@ -128,13 +170,16 @@ class BoundedHttpTransport(
                         val channel = response.bodyAsChannel()
                         val chunk = ByteArray(8192)
                         var received = 0L
+                        // Compressed Content-Length is not comparable to transparently decoded bytes.
+                        val total = contentLength?.takeIf { response.headers[HttpHeaders.ContentEncoding].isNullOrBlank() }
+                        onProgress(HttpTransferProgress(0, total))
                         while (true) {
                             currentCoroutineContext().ensureActive()
                             val size = channel.readAvailable(chunk)
                             if (size == -1) break
                             received += size
                             if (received > maxBytes) throw HttpResponseLimitException(maxBytes, response.status.value)
-                            try { sink(chunk, 0, size) }
+                            try { sink(chunk, 0, size); onProgress(HttpTransferProgress(received, total?.takeIf { it >= received })) }
                             catch (failure: Throwable) { sinkFailure = failure; throw failure }
                         }
                         HttpStreamResponse(
@@ -144,9 +189,10 @@ class BoundedHttpTransport(
                     }
                 }
             }
-            if (requestTimeoutMillis == 0L) return deadline()
-            return withTimeoutOrNull(requestTimeoutMillis) { deadline() }
-                ?: throw HttpTransportTimeoutException(requestTimeoutMillis)
+            val deadlineMillis = if (requestTimeoutMillis == 0L) 0L else assetTimeoutMillis ?: requestTimeoutMillis
+            if (deadlineMillis == 0L) return deadline()
+            return withTimeoutOrNull(deadlineMillis) { deadline() }
+                ?: throw HttpTransportTimeoutException(deadlineMillis)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: HttpTransportException) {
@@ -160,6 +206,17 @@ class BoundedHttpTransport(
             throw HttpNetworkException(failure)
         }
     }
+
+    private fun fontTimeoutMillis(failure: Throwable, requestDeadline: Long): Long? =
+        generateSequence(failure) { it.cause }.firstNotNullOfOrNull {
+            when (it) {
+                is HttpTransportTimeoutException -> it.timeoutMillis
+                is HttpRequestTimeoutException -> requestDeadline
+                is ConnectTimeoutException -> 30_000L
+                is SocketTimeoutException -> 60_000L
+                else -> null
+            }
+        }
 
     fun close() = client.close()
 }

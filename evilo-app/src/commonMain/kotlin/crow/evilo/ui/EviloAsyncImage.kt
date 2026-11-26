@@ -10,11 +10,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.animation.core.Animatable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,9 +35,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.painter.Painter
+import crow.evilo.network.ktor.HttpTransferProgress
+import kotlin.time.TimeSource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import crow.evilo.app.EviloImageData
+import kotlinx.coroutines.delay
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
@@ -59,32 +77,57 @@ internal fun EviloAsyncImage(
     pageNumber: Int? = null,
     onPluginDetails: (() -> Unit)? = null,
     onFailure: ((ImageFailure?) -> Unit)? = null,
+    pageFade: Boolean = true,
 ) {
+    val progressFlow = remember(request) { runCatching { crow.evilo.app.imageRequestLoadState(request) }.getOrNull() }
+    val loadState = progressFlow?.collectAsState()?.value
+    val active = LocalEviloPageActive.current
+    // A memory hit resolves without presenting a queued spinner on every remount.
+    var loadingVisible by remember(request, loader) { mutableStateOf(false) }
+
     var state by remember(request, loader) { mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty) }
     var showDetails by remember(request, loader) { mutableStateOf(false) }
     val motionDurationScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
-    val transform: (AsyncImagePainter.State) -> AsyncImagePainter.State = remember(presentation, contentScale, motionDurationScale) {
+    val transform: (AsyncImagePainter.State) -> AsyncImagePainter.State = remember(presentation, contentScale, motionDurationScale, pageFade) {
         { next ->
-            val scale = motionDurationScale?.scaleFactor ?: 1f
-            // Fade only approved, newly loaded covers. Cached covers stay opaque for shared elements.
-            // Coil's CrossfadePainter uses wall-clock time, so apply Compose's duration scale here.
-            if (presentation == ImagePresentation.COVER && next is AsyncImagePainter.State.Success &&
-                next.result.dataSource != DataSource.MEMORY_CACHE && scale > 0f) {
-                next.copy(painter = CrossfadePainter(
-                    start = null,
-                    end = next.painter,
-                    contentScale = contentScale,
-                    duration = (EviloMotion.ComponentDurationMillis * scale).toInt().coerceAtLeast(1).milliseconds,
-                    preferEndFirstIntrinsicSize = true,
-                ))
-            } else next
+            if (next is AsyncImagePainter.State.Success) next.copy(painter = imageRevealPainter(
+                next.painter, next.result.dataSource, presentation, pageFade,
+                motionDurationScale?.scaleFactor ?: 1f, contentScale,
+            )) else next
         }
     }
     val error = (state as? AsyncImagePainter.State.Error)?.result?.throwable
     val failure = remember(error, address) { error?.let { imageFailure(it, address) } }
     val failureCallback by rememberUpdatedState(onFailure)
     LaunchedEffect(request, failure) { failureCallback?.invoke(failure) }
+    val latestRetry by rememberUpdatedState(onRetry)
+    val latestActive by rememberUpdatedState(active)
+    val latestRequest by rememberUpdatedState(request)
+    val latestFailure by rememberUpdatedState(failure)
+    val retrySequence = remember(loader, (request?.data as? EviloImageData)?.transferKey()?.substringBeforeLast(':') ?: request) {
+        CoverRetrySequence()
+    }
+    val manualRetry: (() -> Unit)? = onRetry?.let { callback ->
+        { retrySequence.stop(); callback() }
+    }
+    LaunchedEffect(request, failure, active, onRetry != null, presentation) {
+        val retryFailure = failure ?: return@LaunchedEffect
+        if (!active || presentation != ImagePresentation.COVER || onRetry == null || !retryFailure.canAutoRetry()) return@LaunchedEffect
+        val wait = retrySequence.nextDelay() ?: return@LaunchedEffect
+        delay(wait)
+        if (latestActive && latestRequest == request && latestFailure == retryFailure) latestRetry?.invoke()
+    }
     val image = (state as? AsyncImagePainter.State.Success)?.result?.image
+    LaunchedEffect(request, loader, image != null, failure != null, active, loadState?.phase) {
+        if (request == null || image != null || failure != null || !active) loadingVisible = false
+        else if (!loadingVisible && loadState?.phase != crow.evilo.app.ImageLoadPhase.READY) {
+            // Presentation only: allow fast cache responses to resolve before mounting an indicator.
+            // A retained READY state stays quiet on cache hits; a real refetch publishes DOWNLOADING.
+            delay(120L)
+            loadingVisible = true
+        }
+        // Once shown, keep the indicator through DECODING/READY until painter success arrives.
+    }
     val ratio = image?.let { (it.width.toFloat() / it.height).coerceIn(1f / 32f, 32f) } ?: 1f
     val sized = if (naturalSize) modifier.aspectRatio(ratio) else modifier
     val status = if (request == null) stringResource(when (presentation) {
@@ -98,14 +141,34 @@ internal fun EviloAsyncImage(
     }, contentAlignment = Alignment.Center) {
         if (request != null) AsyncImage(model = request, contentDescription = description, imageLoader = loader,
             modifier = Modifier.fillMaxSize(), contentScale = contentScale, transform = transform, onState = { state = it })
+        androidx.compose.animation.AnimatedVisibility(
+            visible = loadingVisible && image == null && failure == null && request != null && placeholder == null &&
+                presentation != ImagePresentation.ICON,
+            enter = androidx.compose.animation.fadeIn(EviloMotion.componentSpec()),
+            exit = androidx.compose.animation.fadeOut(EviloMotion.componentSpec()),
+        ) {
+            ImageTransferIndicator(loadState?.progress, request,
+                if (presentation == ImagePresentation.COVER) minOf(40.dp, maxWidth - 8.dp, maxHeight - 8.dp).coerceAtLeast(1.dp)
+                else EviloLayout.MinimumTouchTarget)
+        }
         if (image == null) {
+            if (loadingVisible && request != null && failure == null && presentation == ImagePresentation.COVER && active && (motionDurationScale?.scaleFactor ?: 1f) > 0f) {
+                val shimmer = rememberInfiniteTransition(label = "cover shimmer")
+                val fraction by shimmer.animateFloat(-1f, 2f, infiniteRepeatable(tween(1600)), label = "cover shimmer position")
+                val highlight = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f)
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().drawBehind {
+                    val x = size.width * fraction
+                    drawRect(Brush.linearGradient(listOf(highlight.copy(alpha = 0f), highlight, highlight.copy(alpha = 0f)),
+                        start = Offset(x - size.width / 2, 0f), end = Offset(x + size.width / 2, size.height)))
+                })
+            }
             if (placeholder != null) placeholder()
             else Column(Modifier.padding(EviloSpacing.Medium), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
                 if (failure == null) {
-                    if (request != null && presentation == ImagePresentation.PAGE) CircularProgressIndicator(Modifier.size(EviloLayout.IconSize))
-                    else Icon(EviloIcons.Image, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (request == null || presentation == ImagePresentation.PAGE) Text(status, style = MaterialTheme.typography.labelSmall,
+                    if (request == null || presentation == ImagePresentation.ICON)
+                        Icon(EviloIcons.Image, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (request == null) Text(status, style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     if (presentation == ImagePresentation.PAGE) Text(pageNumber?.let { stringResource(Res.string.image_page_failed_number, it) }
@@ -114,10 +177,13 @@ internal fun EviloAsyncImage(
                         stringResource(Res.string.image_cover_failed) else imageFailureLabel(failure)
                     Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
-                        if (failure.canRetry && onRetry != null && this@BoxWithConstraints.maxWidth >= EviloLayout.MinimumTouchTarget * 2 + EviloSpacing.Small + EviloSpacing.Medium * 2) IconButton(onClick = onRetry) {
+                        val hasRetry = failure.canRetry && manualRetry != null
+                        if (hasRetry) IconButton(onClick = { manualRetry?.invoke() }) {
                             Icon(EviloIcons.Refresh, stringResource(Res.string.image_retry_for, description))
                         }
-                        IconButton(onClick = { showDetails = true }) { Icon(EviloIcons.Info, stringResource(Res.string.image_details)) }
+                        // Never trade the only Retry action for Info on a narrow cover.
+                        if (!hasRetry || this@BoxWithConstraints.maxWidth >= EviloLayout.MinimumTouchTarget * 2 + EviloSpacing.Small + EviloSpacing.Medium * 2)
+                            IconButton(onClick = { showDetails = true }) { Icon(EviloIcons.Info, stringResource(Res.string.image_details)) }
                     }
                     if (presentation == ImagePresentation.PAGE && failure.kind == ImageFailureKind.PERMISSION && onPluginDetails != null)
                         TextButton(onClick = onPluginDetails) { Text(stringResource(Res.string.plugin_details_action)) }
@@ -125,5 +191,93 @@ internal fun EviloAsyncImage(
             }
         }
     }
-    if (showDetails && failure != null) EviloImageErrorDetails(failure, onDismiss = { showDetails = false }, onPluginDetails = onPluginDetails, onRetry = onRetry)
+    if (showDetails && failure != null) EviloImageErrorDetails(failure, onDismiss = { showDetails = false }, onPluginDetails = onPluginDetails, onRetry = manualRetry)
+}
+
+/** One fixed slot from unknown transfer size through byte completion and drawable readiness. */
+@Composable
+private fun ImageTransferIndicator(progress: crow.evilo.network.ktor.HttpTransferProgress?, identity: Any?, size: androidx.compose.ui.unit.Dp) {
+    val measured = retainedImageTransferFraction(null, progress)
+    val shown = remember(identity) { Animatable(measured ?: 0f) }
+    var lastMeasurement by remember(identity) { mutableStateOf(measured) }
+    LaunchedEffect(identity, progress) {
+        val next = retainedImageTransferFraction(lastMeasurement, progress)
+        if (next != null) {
+            // Keep the last actual fraction through decode/READY and absent totals; never restart at zero.
+            if (lastMeasurement == null) {
+                shown.snapTo(next)
+                lastMeasurement = next
+            } else {
+                lastMeasurement = next
+                shown.animateTo(next, EviloMotion.componentSpec())
+            }
+        }
+    }
+    val known = lastMeasurement != null
+    val fraction = shown.value
+    val percent = imageTransferPercent(fraction)
+    val percentText = stringResource(Res.string.image_transfer_percent, percent)
+    val stroke = if (size >= 32.dp) 4.dp else 2.5.dp
+    androidx.compose.foundation.layout.Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        androidx.compose.animation.Crossfade(known, animationSpec = EviloMotion.componentSpec(), label = "image transfer ring") { determinate ->
+            if (determinate) CircularProgressIndicator(progress = { fraction }, modifier = Modifier.size(size),
+                strokeWidth = stroke, strokeCap = StrokeCap.Round)
+            else CircularProgressIndicator(Modifier.size(size), strokeWidth = stroke, strokeCap = StrokeCap.Round)
+        }
+        // Do not shrink type below a readable size for thumbnails or large accessibility font scales.
+        val fitsLabel = size >= 32.dp && with(LocalDensity.current) { size.toPx() >= 30.sp.toPx() }
+        androidx.compose.animation.AnimatedVisibility(known && percent > 0 && fitsLabel,
+            enter = androidx.compose.animation.fadeIn(EviloMotion.componentSpec()),
+            exit = androidx.compose.animation.fadeOut(EviloMotion.exitSpec())) {
+            Text(percentText, style = MaterialTheme.typography.labelSmall.copy(lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+                alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+                trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.None,
+                mode = androidx.compose.ui.text.style.LineHeightStyle.Mode.Minimum)),
+                color = MaterialTheme.colorScheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 1, modifier = Modifier.semantics { stateDescription = percentText })
+        }
+    }
+}
+
+/** No percentage before received bytes; decoding never clears or decreases a measured transfer. */
+internal fun retainedImageTransferFraction(previous: Float?, progress: HttpTransferProgress?): Float? {
+    val total = progress?.totalBytes?.takeIf { it > 0L } ?: return previous
+    if (progress.receivedBytes <= 0L) return previous
+    val measured = (progress.receivedBytes.toDouble() / total).toFloat().coerceIn(0f, 1f)
+    return maxOf(previous ?: measured, measured)
+}
+
+/** Positive measured transfer stays visibly positive without rounding incomplete bytes to 100%. */
+internal fun imageTransferPercent(fraction: Float): Int = when {
+    fraction >= 1f -> 100
+    fraction > 0f -> (fraction * 100).toInt().coerceIn(1, 99)
+    else -> 0
+}
+
+/** Coil owns drawing/invalidation; wrapping the state painter does not replace its approved request. */
+internal fun imageRevealPainter(painter: Painter, source: DataSource, presentation: ImagePresentation,
+    pageFade: Boolean, durationScale: Float, contentScale: ContentScale,
+    timeSource: TimeSource = TimeSource.Monotonic): Painter {
+    val fade = presentation == ImagePresentation.COVER || (presentation == ImagePresentation.PAGE && pageFade)
+    if (!fade || source == DataSource.MEMORY_CACHE || durationScale <= 0f) return painter
+    return CrossfadePainter(start = null, end = painter, contentScale = contentScale,
+        duration = (EviloMotion.ComponentDurationMillis * durationScale).toInt().coerceAtLeast(1).milliseconds,
+        timeSource = timeSource, preferEndFirstIntrinsicSize = true)
+}
+
+/** Two finite retries per mounted cover identity; manual Retry stays available afterwards. */
+internal class CoverRetrySequence {
+    private var attempts = 0
+    fun nextDelay(): Long? {
+        if (attempts >= 2) return null
+        return if (attempts++ == 0) 750L else 1_500L
+    }
+    fun stop() { attempts = 2 }
+}
+
+/** Do not automatically repeat authentication, missing-resource, policy, decode or limit failures. */
+internal fun ImageFailure.canAutoRetry(): Boolean = !redirectRejected && when (kind) {
+    ImageFailureKind.NETWORK -> true
+    ImageFailureKind.HTTP -> httpStatus?.let { it == 408 || it in 500..599 } == true
+    else -> false
 }

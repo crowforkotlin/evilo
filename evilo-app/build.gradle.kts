@@ -8,6 +8,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask
 plugins {
     id("evilo.compose")
     alias(libs.plugins.wasmline)
+    alias(libs.plugins.aboutlibraries)
 }
 
 val pluginKeys = tasks.register<GenerateEviloPluginKeys>("generatePluginSigningKeys") {
@@ -31,6 +32,7 @@ kotlin {
     sourceSets.commonMain.get().kotlin.srcDir(appConfiguration.flatMap { it.outputDirectory })
     android {
         namespace = "${eviloProperty("EVILO_NAMESPACE")}.app.shared"
+        androidResources.enable = true
     }
 
     // Browser UI test bundles need the Skiko executable runtime even in this shared module.
@@ -49,6 +51,7 @@ kotlin {
         commonMain.dependencies {
             api(projects.eviloCore)
             implementation(libs.compose.animation)
+            implementation(libs.aboutlibraries.core)
             implementation(libs.compose.ui.backhandler)
             implementation(libs.coil.compose)
             implementation(libs.coil.core)
@@ -61,6 +64,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
         }
         androidMain.dependencies {
+            implementation(libs.androidx.core)
             implementation(libs.androidx.sqlite.bundled)
         }
         jvmMain.dependencies {
@@ -80,6 +84,27 @@ kotlin {
     }
 }
 
+// AboutLibraries owns dependency discovery and license data; no handwritten list.
+val aboutLibrariesExportedJson = layout.buildDirectory.file("generated/aboutLibrariesExport/aboutlibraries.json")
+val mergeCommonMainComposeResources = tasks.register<Sync>("mergeCommonMainComposeResources") {
+    from(layout.projectDirectory.dir("src/commonMain/composeResources"))
+    from(aboutLibrariesExportedJson) { into("files") }
+    dependsOn("exportLibraryDefinitions")
+    into(layout.buildDirectory.dir("generated/mergedCommonMainComposeResources"))
+}
+aboutLibraries {
+    export {
+        outputFile = aboutLibrariesExportedJson
+        prettyPrint = true
+    }
+    library {
+        duplicationMode = com.mikepenz.aboutlibraries.plugin.DuplicateMode.MERGE
+        duplicationRule = com.mikepenz.aboutlibraries.plugin.DuplicateRule.SIMPLE
+    }
+}
 compose.resources {
     packageOfResClass = "crow.evilo.app.resources"
+    customDirectory("commonMain", mergeCommonMainComposeResources.map {
+        layout.buildDirectory.dir("generated/mergedCommonMainComposeResources").get()
+    })
 }

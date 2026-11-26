@@ -1,0 +1,79 @@
+package crow.evilo.feature.reader
+
+import crow.evilo.storage.EviloPreferences
+import crow.evilo.storage.EviloPreferencesCodec
+import crow.evilo.storage.EviloPreferencesRepository
+import crow.evilo.storage.MemoryDataStore
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class CatalogDisplaySettingsTest {
+    @Test
+    fun defaultIsTwoColumnsWithoutLookahead() {
+        assertEquals(CatalogDisplaySettings(CatalogLayout.GRID, 2, 0), CatalogDisplayPreferences().effective("source:one"))
+        assertTrue(CatalogDisplayPreferences().usesGlobal("source:one"))
+    }
+
+    @Test
+    fun overridesAreSourceQualifiedAndRoundTrip() {
+        val global = CatalogDisplaySettings(CatalogLayout.GRID, 3, 2)
+        val local = CatalogDisplaySettings(CatalogLayout.LIST, 2, 4)
+        val stored = EviloPreferences(catalogDisplaySettings = global, catalogDisplayOverrides = mapOf("source-a:one" to local))
+        val restored = EviloPreferencesCodec.decode(EviloPreferencesCodec.encode(stored))
+        val preferences = CatalogDisplayPreferences(restored.catalogDisplaySettings, restored.catalogDisplayOverrides)
+        assertEquals(local, preferences.effective("source-a:one"))
+        assertEquals(global, preferences.effective("source-b:one"))
+        assertFalse(preferences.usesGlobal("source-a:one"))
+        assertTrue(preferences.usesGlobal("source-b:one"))
+    }
+
+    @Test
+    fun detailsDefaultToFullWidthAndCompactModeRetainsItsSourceScope() {
+        assertEquals(DetailHeaderMode.FULL_WIDTH, CatalogDisplaySettings().detailHeaderMode)
+        val local = CatalogDisplaySettings(detailHeaderMode = DetailHeaderMode.COMPACT)
+        val restored = EviloPreferencesCodec.decode(EviloPreferencesCodec.encode(
+            EviloPreferences(catalogDisplayOverrides = mapOf("source-a:one" to local))))
+        val preferences = CatalogDisplayPreferences(restored.catalogDisplaySettings, restored.catalogDisplayOverrides)
+        assertEquals(DetailHeaderMode.COMPACT, preferences.effective("source-a:one").detailHeaderMode)
+        assertEquals(DetailHeaderMode.FULL_WIDTH, preferences.effective("source-b:one").detailHeaderMode)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun switchingScopeKeepsLocalAndGlobalWritesSeparate() = runTest {
+        val store = CatalogDisplaySettingsStore(EviloPreferencesRepository(MemoryDataStore(EviloPreferences())), backgroundScope)
+        store.initialize()
+        store.dispatch(CatalogDisplaySettingsIntent.Update("source-a:one", CatalogDisplaySettings(columns = 3)))
+        runCurrent()
+        store.dispatch(CatalogDisplaySettingsIntent.UseGlobal("source-a:one", false))
+        runCurrent()
+        store.dispatch(CatalogDisplaySettingsIntent.Update("source-a:one", CatalogDisplaySettings(CatalogLayout.LIST, 2, 4)))
+        runCurrent()
+        assertEquals(CatalogLayout.LIST, store.state.value.preferences.effective("source-a:one").layout)
+        assertEquals(3, store.state.value.preferences.effective("source-b:one").columns)
+        store.dispatch(CatalogDisplaySettingsIntent.UseGlobal("source-a:one", true))
+        runCurrent()
+        assertTrue(store.state.value.preferences.usesGlobal("source-a:one"))
+        assertEquals(3, store.state.value.preferences.effective("source-a:one").columns)
+        store.close()
+    }
+
+    @Test
+    fun codecRejectsUnboundedOrInvalidDisplayPreferences() {
+        assertFailsWith<IllegalArgumentException> {
+            EviloPreferencesCodec.encode(EviloPreferences(catalogDisplaySettings = CatalogDisplaySettings(columns = 4)))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            EviloPreferencesCodec.encode(EviloPreferences(catalogDisplaySettings = CatalogDisplaySettings(preloadCovers = 100)))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            EviloPreferencesCodec.encode(EviloPreferences(catalogDisplayOverrides = mapOf("url-not-installation" to CatalogDisplaySettings())))
+        }
+    }
+}

@@ -8,13 +8,15 @@ import coil3.request.Options
 import crow.evilo.feature.reader.PluginImageFormatException
 import crow.evilo.feature.reader.PluginImageLimitException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.withPermit
 
 internal class PluginImageDecoderFactory : Decoder.Factory {
+    private val decoders = kotlinx.coroutines.sync.Semaphore(2)
     override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder {
         val firstDelegate = imageLoader.components.decoderFactories.indexOf(this) + 1
         check(firstDelegate > 0) { "The plugin image decoder must be registered in its image loader." }
         return Decoder {
-            decodePluginImage {
+            decoders.withPermit { decodePluginImage {
                 var next = firstDelegate
                 var decoded: DecodeResult? = null
                 while (decoded == null) {
@@ -24,7 +26,7 @@ internal class PluginImageDecoderFactory : Decoder.Factory {
                     decoded = decoder.decode()
                 }
                 decoded
-            }
+            } }
         }
     }
 }

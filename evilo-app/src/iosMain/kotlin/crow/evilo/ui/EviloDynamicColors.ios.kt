@@ -9,4 +9,4 @@ internal actual fun platformDynamicColorScheme(dark: Boolean): ColorScheme? = nu
 internal actual fun platformSupportsDynamicColors(): Boolean = false
 
 @Composable
-internal actual fun platformThemeApplied(dark: Boolean) = Unit
+internal actual fun platformThemeApplied(dark: Boolean, statusBarDark: Boolean) = Unit

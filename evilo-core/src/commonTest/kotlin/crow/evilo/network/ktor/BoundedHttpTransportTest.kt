@@ -8,6 +8,14 @@ import crow.evilo.plugin.api.SourceRequest
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.HttpTimeoutCapability
+import io.ktor.client.plugins.HttpRequestTimeoutException
+import kotlinx.coroutines.delay
+import kotlin.coroutines.ContinuationInterceptor
+import kotlinx.coroutines.CoroutineDispatcher
+import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.launch
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CancellationException
@@ -156,11 +164,96 @@ class BoundedHttpTransportTest {
             }
             assertEquals(1, requests)
             mode = 1
-            assertFailsWith<HttpResponseLimitException> { transport.download("https://example.com/font", 4, { true }) {} }
-            mode = 2
-            assertEquals(403, assertFailsWith<HttpDownloadStatusException> {
+            assertEquals(FontDownloadRule.RESPONSE_LIMIT, assertFailsWith<FontDownloadException> {
                 transport.download("https://example.com/font", 4, { true }) {}
-            }.statusCode)
+            }.rule)
+            mode = 2
+            val statusFailure = assertFailsWith<FontDownloadException> {
+                transport.download("https://example.com/font", 4, { true }) {}
+            }
+            assertEquals(FontDownloadRule.HTTP_STATUS, statusFailure.rule)
+            assertEquals(403, statusFailure.statusCode)
+        } finally { transport.close() }
+    }
+
+    @Test
+    fun fontBodyCanTakeMoreThanThirtySecondsWithoutChangingOrdinaryRequestLimits() = runTest {
+        val engine = MockEngine { request ->
+            if (request.url.encodedPath == "/font") {
+                val timeout = request.getCapabilityOrNull(HttpTimeoutCapability)!!
+                assertEquals(120_000L, timeout.requestTimeoutMillis)
+                assertEquals(30_000L, timeout.connectTimeoutMillis)
+                assertEquals(60_000L, timeout.socketTimeoutMillis)
+                val body = ByteChannel(autoFlush = true)
+                backgroundScope.launch {
+                    body.writeFully("fo".encodeToByteArray())
+                    delay(45_000)
+                    body.writeFully("nt".encodeToByteArray())
+                    body.close()
+                }
+                respond(body)
+            } else {
+                assertEquals(null, request.getCapabilityOrNull(HttpTimeoutCapability))
+                delay(45_000)
+                respond("data")
+            }
+        }
+        engine.config.dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+        val transport = BoundedHttpTransport(HttpClient(engine) { followRedirects = false })
+        try {
+            assertEquals("font", transport.download("https://example.com/font", 4, { true }) {}.decodeToString())
+            assertFailsWith<HttpTransportTimeoutException> { transport.fetch("https://example.com/data", emptyMap(), 4) }
+        } finally { transport.close() }
+    }
+
+    @Test
+    fun fontTransfersStillHaveABoundedTwoMinuteDeadline() = runTest {
+        val engine = MockEngine {
+            delay(121_000)
+            respond("font")
+        }
+        engine.config.dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+        val transport = BoundedHttpTransport(HttpClient(engine) { followRedirects = false })
+        try {
+            val failure = assertFailsWith<FontDownloadException> {
+                transport.download("https://example.com/font", 4, { true }) {}
+            }
+            assertEquals(FontDownloadRule.TIMEOUT, failure.rule)
+            assertEquals(120_000L, failure.timeoutMillis)
+        } finally { transport.close() }
+    }
+
+    @Test
+    fun fontKtorTimeoutsKeepSafeDetailsAndDoNotBecomeCancellationOrUrlPolicyFailures() = runTest {
+        var requestCancellation = false
+        val client = HttpClient(MockEngine { request ->
+            val timeout = HttpRequestTimeoutException(request)
+            if (requestCancellation) throw CancellationException("private token", timeout)
+            throw timeout
+        }) { followRedirects = false }
+        val transport = BoundedHttpTransport(client, requestTimeoutMillis = 0)
+        try {
+            repeat(2) {
+                val failure = assertFailsWith<FontDownloadException> {
+                    transport.download("https://example.com/font?token=private", 4, { true }) {}
+                }
+                assertEquals(FontDownloadRule.TIMEOUT, failure.rule)
+                assertEquals(120_000L, failure.timeoutMillis)
+                assertEquals("https://example.com:443", failure.origin)
+                assertFalse(failure.message.orEmpty().contains("private"))
+                assertEquals(null, failure.cause)
+                requestCancellation = true
+            }
+        } finally { transport.close() }
+    }
+
+    @Test
+    fun fontCallerCancellationIsStillCancellation() = runTest {
+        val transport = BoundedHttpTransport(HttpClient(MockEngine {
+            throw CancellationException("User canceled")
+        }), requestTimeoutMillis = 0)
+        try {
+            assertFailsWith<CancellationException> { transport.download("https://example.com/font", 4, { true }) {} }
         } finally { transport.close() }
     }
 

@@ -1,30 +1,26 @@
 package crow.evilo.ui
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import crow.evilo.appearance.PageTransitionStyle
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.first
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import kotlinx.coroutines.flow.emptyFlow
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.ImageComposeScene
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -37,46 +33,47 @@ import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-/** Mount the production page transition: seeking is a no-op without a composed Transition. */
+/** Mount production transitions; gesture progress must never seek their timeline. */
 @OptIn(ExperimentalComposeUiApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class EviloPredictiveBackSceneTest {
     @Test
-    fun sharedPreviewSeeksAndCommitsTheMountedDestination() = runTest {
-        val state = EviloBackTransitionState("details") { it }
-        val captured = state.target("details")
+    fun heldSystemGestureLeavesMountedPageIdleThenReleaseStartsOrdinaryReturn() = runTest {
+        var page by mutableStateOf("details")
+        val state = EviloBackTransitionState(page) { it }
+        val captured = state.target(page)
         val events = Channel<EviloBackEvent>(Channel.UNLIMITED)
         var returns = 0
-        var completed = false
         lateinit var scope: CoroutineScope
+        lateinit var systemBack: suspend (Flow<EviloBackEvent>) -> Unit
         val scene = ImageComposeScene(400, 800, coroutineContext = backgroundScope.coroutineContext) {
             scope = rememberCoroutineScope()
-            EviloPageTransition("details", { it }, { if (it == "details") 1 else 0 }, backState = state) {
-                Box(Modifier.size(100.dp))
+            systemBack = rememberEviloPredictiveBackAction(true, state, page, page,
+                onBack = { returns++; page = "catalog" })
+            EviloPageTransition(page, { it }, { if (it == "details") 1 else 0 }, backState = state) {
+                Box(Modifier.fillMaxSize())
             }
         }
         try {
             frame(scene)
-            scope.launch {
-                state.handle(events.receiveAsFlow(), "details", "catalog", { true }, { returns++ },
-                    awaitNavigation = {
-                        assertTrue(state.previewing)
-                        assertTrue(state.seekSharedElements)
-                        assertEquals("catalog", state.transition.currentState.value)
-                        assertSame(captured, state.target("catalog"))
-                    }, sharedElements = true)
-                completed = true
+            scope.launch { systemBack(events.receiveAsFlow()) }
+            events.trySend(EviloBackEvent(0.4f))
+            events.trySend(EviloBackEvent(1f))
+            repeat(12) {
+                frame(scene)
+                assertEquals(0, returns)
+                assertSame(captured, state.transition.currentState)
+                assertSame(captured, state.transition.targetState)
+                assertEquals(0f, state.transition.fraction)
+                assertFalse(state.ordinaryTransitionRunning)
             }
-            events.trySend(EviloBackEvent(0.3f))
-            framesUntil(scene) { state.transition.fraction == 0.3f }
-            assertEquals("details", state.transition.currentState.value)
-            assertEquals("catalog", state.transition.targetState.value)
-            events.trySend(EviloBackEvent(0.7f))
-            framesUntil(scene) { state.transition.fraction == 0.7f }
             events.close()
-            framesUntil(scene) { completed }
+            framesUntil(scene) { state.ordinaryTransitionRunning }
+            assertEquals("catalog", page)
+            assertEquals("details", state.transition.currentState.key)
+            assertEquals("catalog", state.transition.targetState.key)
+            framesUntil(scene) { !state.ordinaryTransitionRunning && state.transition.currentState.key == "catalog" }
+            repeat(8) { frame(scene); assertFalse(state.ordinaryTransitionRunning) }
             assertEquals(1, returns)
-            assertFalse(state.previewing)
-            assertFalse(state.seekSharedElements)
         } finally {
             scene.close()
             events.cancel()
@@ -84,37 +81,32 @@ class EviloPredictiveBackSceneTest {
     }
 
     @Test
-    fun cancelledSharedPreviewRestoresTheMountedCurrentPage() = runTest {
+    fun cancellingSystemCollectorLeavesNoRollbackOrReplay() = runTest {
         val state = EviloBackTransitionState("details") { it }
+        val captured = state.target("details")
         val events = Channel<EviloBackEvent>(Channel.UNLIMITED)
         var returns = 0
-        var cancelled = false
         lateinit var scope: CoroutineScope
         val scene = ImageComposeScene(400, 800, coroutineContext = backgroundScope.coroutineContext) {
             scope = rememberCoroutineScope()
             EviloPageTransition("details", { it }, { if (it == "details") 1 else 0 }, backState = state) {
-                Box(Modifier.size(100.dp))
+                Box(Modifier.fillMaxSize())
             }
         }
         try {
             frame(scene)
-            scope.launch {
-                try {
-                    state.handle(events.receiveAsFlow(), "details", "catalog", { true }, { returns++ },
-                        sharedElements = true)
-                } catch (_: CancellationException) {
-                    cancelled = true
-                }
+            val gesture = scope.launch { state.handle(events.receiveAsFlow(), "details", { true }, { returns++ }) }
+            events.trySend(EviloBackEvent(1f))
+            repeat(3) { frame(scene) }
+            gesture.cancel()
+            framesUntil(scene) { gesture.isCompleted }
+            repeat(12) {
+                frame(scene)
+                assertFalse(state.ordinaryTransitionRunning)
+                assertSame(captured, state.transition.currentState)
+                assertSame(captured, state.transition.targetState)
             }
-            events.trySend(EviloBackEvent(0.7f))
-            framesUntil(scene) { state.transition.fraction == 0.7f }
-            events.close(CancellationException("Gesture cancelled"))
-            framesUntil(scene) { cancelled }
             assertEquals(0, returns)
-            assertEquals("details", state.transition.currentState.value)
-            assertEquals("details", state.transition.targetState.value)
-            assertFalse(state.previewing)
-            assertFalse(state.seekSharedElements)
         } finally {
             scene.close()
             events.cancel()
@@ -127,11 +119,11 @@ class EviloPredictiveBackSceneTest {
         val state = EviloBackTransitionState(page) { it }
         val catalog = state.target(page)
         var returns = 0
-        lateinit var scope: CoroutineScope
+        lateinit var back: () -> Unit
         val scene = ImageComposeScene(400, 800, coroutineContext = backgroundScope.coroutineContext) {
-            scope = rememberCoroutineScope()
+            back = rememberEviloBackAction(state, page, page) { returns++; page = "catalog" }
             EviloPageTransition(page, { it }, { if (it == "details") 1 else 0 }, backState = state) {
-                Box(Modifier.size(100.dp))
+                Box(Modifier.fillMaxSize())
             }
         }
         try {
@@ -139,21 +131,12 @@ class EviloPredictiveBackSceneTest {
             page = "details"
             framesUntil(scene) { state.ordinaryTransitionRunning }
             val entered = state.target(page)
-            scope.launch {
-                state.handle(emptyFlow(), "details", null, { page == "details" }, {
-                    returns++
-                    page = "catalog"
-                })
-            }
+            back()
             runCurrent()
             assertEquals(0, returns)
-            assertFalse(state.previewing)
             assertSame(catalog, state.transition.currentState)
             assertSame(entered, state.transition.targetState)
-            // A second tap while Back is pending must not pop two pages.
-            scope.launch {
-                state.handle(emptyFlow(), "details", null, { page == "details" }, { returns++ })
-            }
+            back()
             framesUntil(scene) { returns == 1 }
             framesUntil(scene) { !state.ordinaryTransitionRunning && state.transition.currentState.key == "catalog" }
             assertEquals(1, returns)
@@ -173,7 +156,7 @@ class EviloPredictiveBackSceneTest {
         val scene = ImageComposeScene(400, 800, coroutineContext = backgroundScope.coroutineContext) {
             scope = rememberCoroutineScope()
             EviloPageTransition(page, { it }, { if (it == "catalog") 0 else 1 }, backState = state) {
-                Box(Modifier.size(100.dp))
+                Box(Modifier.fillMaxSize())
             }
         }
         try {
@@ -181,7 +164,7 @@ class EviloPredictiveBackSceneTest {
             page = "details"
             framesUntil(scene) { state.ordinaryTransitionRunning }
             scope.launch {
-                state.handle(emptyFlow(), "details", null, { page == "details" }, { returns++ })
+                state.handle(emptyFlow(), "details", { page == "details" }, { returns++ })
                 finished = true
             }
             runCurrent()
@@ -205,7 +188,7 @@ class EviloPredictiveBackSceneTest {
         val scene = ImageComposeScene(400, 800, coroutineContext = backgroundScope.coroutineContext) {
             scope = rememberCoroutineScope()
             EviloPageTransition(page, { it }, { if (it == "details") 1 else 0 }, backState = state) {
-                Box(Modifier.size(100.dp))
+                Box(Modifier.fillMaxSize())
             }
         }
         try {
@@ -214,19 +197,19 @@ class EviloPredictiveBackSceneTest {
             framesUntil(scene) { state.ordinaryTransitionRunning }
             scope.launch {
                 try {
-                    state.handle(events.receiveAsFlow(), "details", "catalog", { true }, { returns++ })
+                    state.handle(events.receiveAsFlow(), "details", { true }, { returns++ })
                 } catch (_: CancellationException) {
                     cancelled = true
                 }
             }
             events.trySend(EviloBackEvent(0.5f))
             frame(scene)
-            assertFalse(state.previewing)
+            assertEquals("catalog", state.transition.currentState.key)
+            assertEquals("details", state.transition.targetState.key)
             events.close(CancellationException("Gesture cancelled"))
             framesUntil(scene) { cancelled && !state.ordinaryTransitionRunning }
             assertEquals(0, returns)
             assertEquals("details", state.transition.currentState.key)
-            assertFalse(state.previewing)
         } finally {
             scene.close()
             events.cancel()
@@ -234,7 +217,7 @@ class EviloPredictiveBackSceneTest {
     }
 
     @Test
-    fun secondNestedSettingsBackKeepsTheOutgoingPageAnimating() = runTest {
+    fun successiveNestedSettingsBackKeepsTheOutgoingPageAnimating() = runTest {
         var page by mutableStateOf("settings")
         val depth: (String) -> Int = { when (it) { "settings" -> 1; "appearance" -> 2; else -> 3 } }
         val state = EviloBackTransitionState(page) { it }
@@ -258,8 +241,6 @@ class EviloPredictiveBackSceneTest {
             framesUntil(scene) { state.transition.currentState.key == page && !state.ordinaryTransitionRunning }
             back()
             framesUntil(scene) { page == "appearance" && state.ordinaryTransitionRunning }
-            // The second completed return is accepted during the first return's
-            // animation and runs automatically once that animation has finished.
             back()
             framesUntil(scene) { page == "settings" && state.ordinaryTransitionRunning }
             framesUntil(scene) { (positions["appearance"] ?: 0f) > 1f }
@@ -272,48 +253,40 @@ class EviloPredictiveBackSceneTest {
     }
 
     @Test
-    fun rejectedPredictiveReturnRestoresHolderBeforeTheNextBack() = runTest {
+    fun blockedReturnLeavesHolderIdleAndTheNextBackAnimatesNormally() = runTest {
         var page by mutableStateOf("fonts")
         val state = EviloBackTransitionState(page) { it }
         val captured = state.target(page)
         var blockedFinished = false
-        var returned = false
         lateinit var scope: CoroutineScope
         val scene = ImageComposeScene(400, 800, coroutineContext = backgroundScope.coroutineContext) {
             scope = rememberCoroutineScope()
             EviloPageTransition(page, { it }, { if (it == "fonts") 3 else 2 }, backState = state) {
-                Box(Modifier.size(100.dp))
+                Box(Modifier.fillMaxSize())
             }
         }
         try {
             frame(scene)
             scope.launch {
-                state.handle(flow { emit(EviloBackEvent(0.5f)) }, "fonts", "appearance", { true }, {},
-                    navigationChanged = { false })
+                state.handle(flow { emit(EviloBackEvent(1f)) }, "fonts", { true }, {})
                 blockedFinished = true
             }
             framesUntil(scene) { blockedFinished }
             assertSame(captured, state.transition.currentState)
-            assertSame(captured, state.target(page))
-            assertFalse(state.previewing)
+            assertSame(captured, state.transition.targetState)
             scope.launch {
-                state.handle(flow { emit(EviloBackEvent(0.5f)) }, "fonts", "appearance", { page == "fonts" },
-                    { page = "appearance" }, awaitNavigation = {
-                        snapshotFlow { page }.first { it == "appearance" }
-                        withFrameNanos { }
-                    }, navigationChanged = { page == "appearance" })
-                returned = true
+                state.handle(flow { emit(EviloBackEvent(1f)) }, "fonts", { page == "fonts" }, { page = "appearance" })
             }
-            framesUntil(scene) { returned }
-            assertEquals("appearance", state.transition.currentState.key)
-            assertSame(state.transition.currentState, state.target(page))
+            framesUntil(scene) { state.ordinaryTransitionRunning }
+            framesUntil(scene) { !state.ordinaryTransitionRunning && state.transition.currentState.key == "appearance" }
+            assertSame(state.target(page), state.transition.currentState)
         } finally {
             scene.close()
         }
     }
 
     @Test
-    fun fadeStyleRemovesPageMovementWithoutChangingTweenDuration() = runTest {
+    fun historicalFadeChoiceStillUsesTheFixedSlideFadeTimeline() = runTest {
         var page by mutableStateOf("appearance")
         val state = EviloBackTransitionState(page) { it }
         val positions = mutableMapOf<String, Float>()
@@ -330,9 +303,166 @@ class EviloPredictiveBackSceneTest {
             framesUntil(scene) { state.ordinaryTransitionRunning }
             repeat(8) { frame(scene) }
             assertTrue(state.ordinaryTransitionRunning)
-            assertEquals(0f, positions["appearance"])
-            assertEquals(0f, positions["fonts"])
+            assertTrue(checkNotNull(positions["appearance"]) < 0f)
+            assertTrue(checkNotNull(positions["fonts"]) > 0f)
             framesUntil(scene) { !state.ordinaryTransitionRunning && state.transition.currentState.key == "fonts" }
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun appBarAndSystemReleaseUseTheSameOrdinaryFractionTimeline() = runTest {
+        var page by mutableStateOf("details")
+        val state = EviloBackTransitionState(page) { it }
+        var returns = 0
+        lateinit var back: () -> Unit
+        lateinit var systemBack: suspend (Flow<EviloBackEvent>) -> Unit
+        lateinit var scope: CoroutineScope
+        val scene = ImageComposeScene(400, 800, coroutineContext = backgroundScope.coroutineContext) {
+            scope = rememberCoroutineScope()
+            back = rememberEviloBackAction(state, page, page) { returns++; page = "catalog" }
+            systemBack = rememberEviloPredictiveBackAction(true, state, page, page,
+                onBack = { returns++; page = "catalog" })
+            EviloPageTransition(page, { it }, { if (it == "details") 1 else 0 }, backState = state) {
+                Box(Modifier.fillMaxSize())
+            }
+        }
+        try {
+            frame(scene)
+            back()
+            framesUntil(scene) { state.transition.fraction > 0f }
+            val firstFraction = state.transition.fraction
+            repeat(6) { frame(scene) }
+            assertEquals(96f / EviloMotion.PageDurationMillis, state.transition.fraction - firstFraction, 0.025f)
+            val appBarFraction = state.transition.fraction
+            assertEquals("catalog", page)
+            framesUntil(scene) { !state.ordinaryTransitionRunning && state.transition.currentState.key == "catalog" }
+            page = "details"
+            framesUntil(scene) { !state.ordinaryTransitionRunning && state.transition.currentState.key == "details" }
+            scope.launch { systemBack(flow { emit(EviloBackEvent(1f)) }) }
+            framesUntil(scene) { state.transition.fraction > 0f }
+            val systemFirstFraction = state.transition.fraction
+            repeat(6) { frame(scene) }
+            assertEquals(96f / EviloMotion.PageDurationMillis, state.transition.fraction - systemFirstFraction, 0.025f)
+            assertEquals(appBarFraction, state.transition.fraction, 0.05f)
+            framesUntil(scene) { !state.ordinaryTransitionRunning && state.transition.currentState.key == "catalog" }
+            repeat(8) { frame(scene); assertFalse(state.ordinaryTransitionRunning) }
+            assertEquals(2, returns)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun nestedBackLeavesParentIdleAndInactiveOutgoingCallbackCannotPopHome() = runTest {
+        var home by mutableStateOf("browser")
+        var media by mutableStateOf("details")
+        val parent = EviloBackTransitionState(home) { it }
+        val child = EviloBackTransitionState(media) { it }
+        var homeReturns = 0
+        var mediaReturns = 0
+        lateinit var nested: suspend (Flow<EviloBackEvent>) -> Unit
+        lateinit var browser: suspend (Flow<EviloBackEvent>) -> Unit
+        lateinit var scope: CoroutineScope
+        val scene = ImageComposeScene(400, 800, coroutineContext = backgroundScope.coroutineContext) {
+            scope = rememberCoroutineScope()
+            browser = rememberEviloPredictiveBackAction(home == "browser", parent, home, home,
+                onBack = { homeReturns++; home = "root" })
+            EviloPageTransition(home, { it }, { if (it == "browser") 1 else 0 }, backState = parent) { route ->
+                if (route == "browser") {
+                    nested = rememberEviloPredictiveBackAction(LocalEviloPageActive.current && media == "details",
+                        child, media, media, onBack = { mediaReturns++; media = "catalog" },
+                        canHandle = { home == "browser" && media == "details" })
+                    EviloPageTransition(media, { it }, { if (it == "details") 1 else 0 }, backState = child) {
+                        Box(Modifier.fillMaxSize())
+                    }
+                } else Box(Modifier.fillMaxSize())
+            }
+        }
+        try {
+            frame(scene)
+            val staleNested = nested
+            scope.launch { nested(flow { emit(EviloBackEvent(1f)) }) }
+            framesUntil(scene) { child.ordinaryTransitionRunning }
+            assertFalse(parent.ordinaryTransitionRunning)
+            assertSame(parent.transition.currentState, parent.transition.targetState)
+            framesUntil(scene) { media == "catalog" && !child.ordinaryTransitionRunning }
+            assertEquals(1, mediaReturns)
+            assertEquals(0, homeReturns)
+            scope.launch { staleNested(emptyFlow()) }
+            repeat(3) { frame(scene) }
+            assertEquals(1, mediaReturns)
+            scope.launch { browser(emptyFlow()) }
+            framesUntil(scene) { parent.ordinaryTransitionRunning }
+            scope.launch { staleNested(emptyFlow()) }
+            framesUntil(scene) { home == "root" && !parent.ordinaryTransitionRunning }
+            assertEquals(1, homeReturns)
+            assertEquals(1, mediaReturns)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun keyboardHidePendingDuringSearchEnterDoesNotDiscardTheNextSystemReturn() = runTest {
+        var page by mutableStateOf("catalog")
+        var imeVisible by mutableStateOf(false)
+        val state = EviloBackTransitionState(page) { it }
+        var returns = 0
+        lateinit var systemBack: suspend (Flow<EviloBackEvent>) -> Unit
+        lateinit var scope: CoroutineScope
+        val scene = ImageComposeScene(400, 800, coroutineContext = backgroundScope.coroutineContext) {
+            scope = rememberCoroutineScope()
+            // Production route ownership remains enabled even when this IME value
+            // still describes the keyboard that Android has just dismissed.
+            systemBack = rememberEviloPredictiveBackAction(page == "search", state, page, page,
+                onBack = { returns++; page = "catalog" })
+            EviloPageTransition(page, { it }, { if (it == "search") 1 else 0 }, backState = state) {
+                Box(Modifier.fillMaxSize().background(if (imeVisible) Color.Gray else Color.White))
+            }
+        }
+        try {
+            frame(scene)
+            page = "search"
+            imeVisible = true
+            framesUntil(scene) { state.ordinaryTransitionRunning }
+            // The IME consumed the first Back outside the app. Do not publish its
+            // visibility update yet; immediately deliver the next completed Back.
+            scope.launch { systemBack(emptyFlow()) }
+            frame(scene)
+            assertTrue(imeVisible)
+            assertEquals(0, returns)
+            framesUntil(scene) { page == "catalog" && !state.ordinaryTransitionRunning }
+            assertEquals(1, returns)
+            imeVisible = false
+            repeat(8) { frame(scene) }
+            assertEquals(1, returns)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun toolbarBackReturnsFromSearchOnce() = runTest {
+        var page by mutableStateOf("search")
+        val state = EviloBackTransitionState(page) { it }
+        var returns = 0
+        lateinit var back: () -> Unit
+        val scene = ImageComposeScene(400, 800, coroutineContext = backgroundScope.coroutineContext) {
+            back = rememberEviloBackAction(state, page, page, enabled = page == "search") {
+                returns++
+                page = "catalog"
+            }
+            EviloPageTransition(page, { it }, { if (it == "search") 1 else 0 }, backState = state) {
+                Box(Modifier.fillMaxSize())
+            }
+        }
+        try {
+            frame(scene)
+            back()
+            framesUntil(scene) { page == "catalog" && !state.ordinaryTransitionRunning }
+            assertEquals(1, returns)
         } finally {
             scene.close()
         }

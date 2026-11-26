@@ -1,0 +1,13 @@
+<resources>
+    <string name="appearance_theme_applied">Applied theme</string>
+    <string name="appearance_preset_black">Black</string>
+    <string name="appearance_preset_white">White</string>
+    <string name="appearance_preset_ocean">Ocean</string>
+    <string name="appearance_preset_rose">Rose</string>
+    <string name="appearance_preset_sunset">Sunset</string>
+    <string name="appearance_preset_forest">Forest</string>
+    <string name="appearance_preset_amber">Amber</string>
+    <string name="appearance_preset_arctic">Arctic</string>
+    <string name="appearance_preset_plum">Plum</string>
+    <string name="appearance_preset_sand">Sand</string>
+</resources>

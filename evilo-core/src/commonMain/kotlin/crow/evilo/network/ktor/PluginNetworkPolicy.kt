@@ -41,9 +41,9 @@ object PluginUrlPolicy {
 }
 
 /**
- * Sanitizes the requests a plugin sends through the host. The host does not track which
- * servers a plugin may reach: installing a plugin is the authorization. What remains here
- * keeps a request syntactically valid and strips headers that describe the host itself.
+ * Sanitizes plugin-supplied requests. General requests retain their existing destination
+ * behavior; host-managed credentials additionally require exact session-approved grants.
+ * Image and external-stream approval never inserts account credentials.
  */
 class PluginNetworkPolicy(
     val pluginId: String,
@@ -51,6 +51,7 @@ class PluginNetworkPolicy(
 ) {
     fun approve(request: SourceRequest): SourceRequest {
         val url = PluginUrlPolicy.check(request.url, allowHttp)
+        require(request.accessRequirementId == null) { "Credential requests must pass session mediation before transport approval." }
         val body = request.body
         requireNetwork(body == null || body.encodeToByteArray().size <= MAX_REQUEST_BODY_BYTES,
             NetworkPolicyViolation.REQUEST_BODY) { "Oversized HTTP request body." }
@@ -79,13 +80,28 @@ class PluginHttpClient(
 ) : SourceHttpClient {
     override suspend fun execute(source: SourceMetadata, request: SourceRequest): SourceResponse {
         require(source.id == policy.pluginId) { "HTTP requests belong to another plugin." }
-        val approved = policy.approve(request)
+        return fetchApi(policy.approve(request))
+    }
+
+    suspend fun executeWithCredentials(source: SourceMetadata, request: SourceRequest,
+        credentials: crow.evilo.plugin.runtime.PluginSessionCredentials,
+        references: Map<String, crow.evilo.plugin.api.PluginCredentialReference>): SourceResponse {
+        require(source.id == policy.pluginId && credentials.pluginId == policy.pluginId) { "HTTP credential session belongs to another plugin." }
+        // Validate URL/header syntax before inserting any host-held value.
+        policy.approve(request.copy(accessRequirementId = null))
+        val approved = policy.approve(credentials.mediate(request, references))
+        val response = fetchApi(approved)
+        credentials.requireNoSecretEcho(response.body, response.headers)
+        return response
+    }
+
+    private suspend fun fetchApi(approved: SourceRequest): SourceResponse {
         val response = transport.fetch(approved, MAX_API_RESPONSE_BYTES)
         return SourceResponse(approved.url, response.statusCode, response.headers,
             response.bytes.decodeToString(throwOnInvalidSequence = true))
     }
 
-    suspend fun imageBytes(url: String, headers: Map<String, String>): ByteArray {
+    suspend fun imageBytes(url: String, headers: Map<String, String>, onProgress: (HttpTransferProgress) -> Unit = {}): ByteArray {
         // Default the user agent so a plugin that omits it still gets media the CDN serves.
         val withAgent = if (headers.keys.none { it.equals("user-agent", ignoreCase = true) }) {
             mapOf("User-Agent" to "evilo") + headers
@@ -93,7 +109,7 @@ class PluginHttpClient(
             headers
         }
         val approved = policy.approve(SourceRequest(url = url, headers = withAgent))
-        val response = transport.fetch(approved, MAX_MEDIA_RESPONSE_BYTES)
+        val response = transport.fetch(approved, MAX_MEDIA_RESPONSE_BYTES, onProgress)
         if (response.statusCode !in 200..299) throw HttpStatusException(response.statusCode)
         return response.bytes
     }

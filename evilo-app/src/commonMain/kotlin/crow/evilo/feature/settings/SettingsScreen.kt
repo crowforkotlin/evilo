@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -14,7 +15,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -22,10 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.fillMaxWidth
 import crow.evilo.ui.LocalEviloPageActive
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -35,9 +31,6 @@ import crow.evilo.app.resources.*
 import crow.evilo.feature.browse.PluginHomeIntent
 import crow.evilo.feature.browse.PluginHomeState
 import crow.evilo.feature.browse.SettingsSection
-import crow.evilo.feature.browse.mediaKindLabel
-import crow.evilo.feature.browse.SourceCheckStatus
-import crow.evilo.feature.browse.sourceName
 import crow.evilo.plugin.api.HostDescriptor
 import crow.evilo.ui.EviloIcons
 import crow.evilo.ui.EviloLayout
@@ -53,31 +46,38 @@ internal fun settingsSectionTitle(section: SettingsSection): String = stringReso
     SettingsSection.BROWSE -> Res.string.settings_browse
     SettingsSection.PLUGINS -> Res.string.settings_plugins
     SettingsSection.IMAGES -> Res.string.settings_images
-    SettingsSection.APPEARANCE -> Res.string.settings_appearance
-    SettingsSection.FONTS -> Res.string.appearance_fonts_title
-    SettingsSection.SECURITY -> Res.string.settings_security
-    SettingsSection.ABOUT -> Res.string.settings_about
+    SettingsSection.APPEARANCE -> Res.string.goal_settings_appearance_title
+    SettingsSection.THEMING -> Res.string.goal_settings_theme_title
+    SettingsSection.FONTS -> Res.string.goal_settings_font_title
+    SettingsSection.SECURITY -> Res.string.goal_settings_network_title
+    SettingsSection.ABOUT -> Res.string.settings_experience_about
 })
+
+/** Canonical hierarchy belongs to the actual page toolbar, independent of its search origin. */
+@Composable
+internal fun settingsSectionPath(section: SettingsSection): String? {
+    if (section == SettingsSection.ROOT) return null
+    val root = settingsSectionTitle(SettingsSection.ROOT)
+    val title = settingsSectionTitle(section)
+    return if (section == SettingsSection.THEMING || section == SettingsSection.FONTS) {
+        stringResource(Res.string.goal_settings_appearance_path, root,
+            settingsSectionTitle(SettingsSection.APPEARANCE), title)
+    } else stringResource(Res.string.goal_settings_section_path, root, title)
+}
 
 @Composable
 internal fun SettingsScreen(state: PluginHomeState, section: SettingsSection, host: HostDescriptor, dispatch: (PluginHomeIntent) -> Unit) {
-    var checkRequest by rememberSaveable { mutableStateOf(0) }
-    var query by rememberSaveable { mutableStateOf("") }
     val index = settingsSearchIndex(state, host)
-    val target = state.settingsSearchTarget?.takeIf { it.section == section }
+    val target = state.settingsSearchTarget?.takeIf { it.destination == crow.evilo.feature.browse.HomePage.Settings(section) }
     val targetItem = index.firstOrNull { it.itemId == target?.itemId }
     val active = LocalEviloPageActive.current
     val pageDispatch: (PluginHomeIntent) -> Unit = { if (active) dispatch(it) }
     CompositionLocalProvider(LocalSettingsSearchTarget provides target, LocalSettingsSearchItem provides targetItem) {
-    Column(Modifier.fillMaxSize()) {
-    if (target != null) SettingsSearchTargetRow(target, targetItem?.title ?: settingsSectionTitle(section), pageDispatch)
-    androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxWidth()) {
     when (section) {
-        SettingsSection.ROOT -> SettingsSearch(query, { query = it }, index, pageDispatch) { SettingsHome(pageDispatch) }
+        SettingsSection.ROOT -> SettingsHome(pageDispatch)
         SettingsSection.SECURITY -> AppSafetyScreen()
-        SettingsSection.ABOUT -> AppAboutScreen(host)
-        SettingsSection.FONTS -> LazyColumn(Modifier.fillMaxSize(), state = rememberSettingsListState(listOf("fonts")),
-            contentPadding = PaddingValues(EviloLayout.PagePadding)) { item(key = "fonts") { FontSettingsSection() } }
+        SettingsSection.ABOUT -> AppAboutScreen(host, pageDispatch)
+        SettingsSection.FONTS -> FontSettingsScreen()
         else -> LazyColumn(Modifier.fillMaxSize(), state = rememberSettingsListState(settingsLazyKeys(section)),
             contentPadding = PaddingValues(EviloLayout.PagePadding),
             verticalArrangement = Arrangement.spacedBy(EviloSpacing.Large)) {
@@ -95,67 +95,53 @@ internal fun SettingsScreen(state: PluginHomeState, section: SettingsSection, ho
                             SettingSwitch(EviloIcons.Shield, stringResource(Res.string.more_show_nsfw), stringResource(Res.string.more_nsfw_description),
                                 state.catalog.showNsfw, state.canMutate) { pageDispatch(PluginHomeIntent.ShowNsfw(it)) }
                         }
-                        SettingsDivider()
-                        SettingsSearchAnchor("browse.kind") {
-                            SettingLink(EviloIcons.kind(state.catalog.selectedKind), stringResource(Res.string.home_select_kind),
-                                mediaKindLabel(state.catalog.selectedKind)) { pageDispatch(PluginHomeIntent.ShowContentKinds) }
-                        }
                     } }
                 }
                 SettingsSection.PLUGINS -> {
                     item(key = "plugins.manage") { EviloSettingsGroup(stringResource(Res.string.settings_plugins)) {
                         SettingsSearchAnchor("plugins.sources") {
                             SettingLink(EviloIcons.Link, stringResource(Res.string.home_manage_sources),
-                                stringResource(Res.string.more_source_count, state.catalog.subscriptions.count { it.enabled })) { pageDispatch(PluginHomeIntent.ShowSources) }
-                        }
-                        SettingsDivider()
-                        SettingsSearchAnchor("plugins.installed") {
-                            SettingLink(EviloIcons.Book, stringResource(Res.string.browse_manage_installed),
-                                stringResource(Res.string.settings_installations_description, state.catalog.installed.size)) { pageDispatch(PluginHomeIntent.ShowInstalled) }
+                                stringResource(Res.string.settings_experience_sources_summary)) { pageDispatch(PluginHomeIntent.ShowSources) }
                         }
                     } }
                     item(key = "plugins.updates") { EviloSettingsGroup(stringResource(Res.string.source_check_updates)) {
                         SettingsSearchAnchor("plugins.updates") {
-                            SettingLink(EviloIcons.Refresh, stringResource(Res.string.source_check_all), stringResource(Res.string.settings_updates_description),
-                                enabled = !state.catalog.refreshing && state.catalog.subscriptions.any { it.enabled }) { checkRequest++; pageDispatch(PluginHomeIntent.Refresh) }
-                        }
-                        state.catalog.subscriptions.filter { it.enabled }.forEach { source ->
-                            Column(Modifier.padding(horizontal = EviloSpacing.Large, vertical = EviloSpacing.Small)) {
-                                Text(sourceName(state, source.id), style = MaterialTheme.typography.titleSmall)
-                                SourceCheckStatus(state, source.id, detailed = true, requested = checkRequest)
-                            }
+                            SettingLink(EviloIcons.Refresh, stringResource(Res.string.settings_experience_updates_action), stringResource(Res.string.settings_experience_updates_summary),
+                                enabled = !state.catalog.refreshing && state.catalog.subscriptions.any { it.enabled }) { pageDispatch(PluginHomeIntent.Refresh) }
                         }
                     } }
                 }
                 SettingsSection.IMAGES -> {
-                    item(key = "images") { EviloSettingsGroup(stringResource(Res.string.settings_images)) {
-                        SettingsSearchAnchor("images.formats") { EviloSettingContent(EviloIcons.Image, stringResource(Res.string.settings_image_formats), stringResource(Res.string.settings_image_formats_description)) }
-                        SettingsDivider()
-                        SettingsSearchAnchor("images.limits") { EviloSettingContent(EviloIcons.Shield, stringResource(Res.string.settings_image_limits), stringResource(Res.string.settings_image_limits_description)) }
-                        SettingsDivider()
-                        SettingsSearchAnchor("images.retry") { EviloSettingContent(EviloIcons.Refresh, stringResource(Res.string.settings_image_retry), stringResource(Res.string.settings_image_retry_description)) }
-                        SettingsDivider()
-                        SettingsSearchAnchor("images.details") { EviloSettingContent(EviloIcons.Info, stringResource(Res.string.settings_image_details), stringResource(Res.string.settings_image_details_description)) }
-                    } }
+                    item(key = "images") { ImageSettingsSection() }
                 }
                 SettingsSection.APPEARANCE -> {
-                    item(key = "appearance.theming") { AppearanceSettingsSection() }
-                    item(key = "appearance.page_transition") { SettingsSearchAnchor("appearance.page_transition") { PageTransitionSettings() } }
-                    item(key = "appearance.fonts") { SettingsSearchAnchor("appearance.fonts") { EviloSettingsGroup(stringResource(Res.string.appearance_fonts_title)) {
-                        SettingLink(EviloIcons.Palette, stringResource(Res.string.appearance_fonts_title),
-                            stringResource(Res.string.appearance_fonts_description)) {
+                    item(key = "appearance.theming") { SettingsSearchAnchor("appearance.theming") {
+                        EviloSettingsGroup(stringResource(Res.string.goal_settings_theme_title)) {
+                            SettingLink(EviloIcons.Palette, stringResource(Res.string.goal_settings_theme_title),
+                                stringResource(Res.string.goal_settings_theme_summary)) {
+                                pageDispatch(PluginHomeIntent.ShowSettings(SettingsSection.THEMING))
+                            }
+                        }
+                    } }
+                    item(key = "appearance.fonts") { SettingsSearchAnchor("appearance.fonts") { EviloSettingsGroup(stringResource(Res.string.goal_settings_font_title)) {
+                        SettingLink(EviloIcons.Font, stringResource(Res.string.goal_settings_font_title),
+                            stringResource(Res.string.goal_settings_font_summary)) {
                             pageDispatch(PluginHomeIntent.ShowSettings(SettingsSection.FONTS))
                         }
                     } } }
+                }
+                SettingsSection.THEMING -> {
+                    item(key = "appearance.theming") { AppearanceSettingsSection() }
                 }
                 else -> Unit
             }
         }
     }
     }
-    }
-    }
 }
+
+internal val settingsHomeSections = listOf(SettingsSection.BROWSE, SettingsSection.PLUGINS,
+    SettingsSection.IMAGES, SettingsSection.APPEARANCE, SettingsSection.SECURITY)
 
 @Composable
 private fun SettingsHome(dispatch: (PluginHomeIntent) -> Unit) {
@@ -165,11 +151,12 @@ private fun SettingsHome(dispatch: (PluginHomeIntent) -> Unit) {
         val columns = if (maxWidth - padding * 2 >= EviloLayout.SettingsCardMinWidth * 2 + EviloSpacing.Large) 2 else 1
         LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize(), contentPadding = PaddingValues(padding),
             horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Large), verticalArrangement = Arrangement.spacedBy(EviloSpacing.Large)) {
-            SettingsSection.entries.filter { it != SettingsSection.ROOT && it != SettingsSection.FONTS }.forEach { section -> item(key = section.name) {
+            settingsHomeSections.forEach { section -> item(key = section.name) {
                 Surface(onClick = { if (active) dispatch(PluginHomeIntent.ShowSettings(section)) }, enabled = active,
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surface, border = BorderStroke(EviloLayout.BorderWidth, MaterialTheme.colorScheme.outlineVariant)) {
-                    EviloSettingContent(sectionIcon(section), settingsSectionTitle(section), sectionDescription(section)) {
+                    EviloSettingContent(sectionIcon(section), settingsSectionTitle(section), sectionDescription(section),
+                        descriptionMaxLines = 1) {
                         Icon(EviloIcons.ChevronRight, null)
                     }
                 }
@@ -180,9 +167,11 @@ private fun SettingsHome(dispatch: (PluginHomeIntent) -> Unit) {
 
 @Composable
 internal fun SettingLink(icon: ImageVector, title: String, description: String, enabled: Boolean = true,
-    modifier: Modifier = Modifier, onClick: () -> Unit) {
+    modifier: Modifier = Modifier, descriptionMaxLines: Int = 1, onClick: () -> Unit) {
     Surface(onClick = onClick, enabled = enabled && LocalEviloPageActive.current, modifier = modifier, color = Color.Transparent) {
-        EviloSettingContent(icon, title, description) { Icon(EviloIcons.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        EviloSettingContent(icon, title, description, descriptionMaxLines = descriptionMaxLines) {
+            Icon(EviloIcons.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -195,26 +184,33 @@ private fun SettingSwitch(icon: ImageVector, title: String, description: String,
 }
 
 @Composable
-private fun SettingsDivider() = HorizontalDivider(Modifier.padding(horizontal = EviloSpacing.Large), color = MaterialTheme.colorScheme.outlineVariant)
+internal fun SettingsDivider() = HorizontalDivider(Modifier.padding(horizontal = EviloSpacing.Large), color = MaterialTheme.colorScheme.outlineVariant)
+
+/** Match the border, surface and corner radius used by the other settings cards. */
+@Composable
+internal fun SettingsDetailGroup(content: @Composable ColumnScope.() -> Unit) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(EviloLayout.BorderWidth, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.fillMaxWidth(), content = content)
+    }
+}
 
 @Composable
 internal fun AppSafetyScreen() {
     LazyColumn(Modifier.fillMaxSize(), state = rememberSettingsListState(settingsLazyKeys(SettingsSection.SECURITY)),
         contentPadding = PaddingValues(EviloLayout.PagePadding), verticalArrangement = Arrangement.spacedBy(EviloSpacing.Large)) {
-        item(key = "security") { EviloSettingsGroup(stringResource(Res.string.settings_security)) {
-            SettingsSearchAnchor("security.signatures") { EviloSettingContent(EviloIcons.Shield, stringResource(Res.string.settings_signature_authority), stringResource(Res.string.settings_signature_authority_description)) }
+        item(key = "security") { EviloSettingsGroup(settingsSectionTitle(SettingsSection.SECURITY)) {
+            SettingsSearchAnchor("security.signatures") { EviloSettingContent(EviloIcons.Shield,
+                stringResource(Res.string.settings_experience_signature_title), stringResource(Res.string.settings_experience_signature_summary)) }
             SettingsDivider()
-            SettingsSearchAnchor("security.http") { EviloSettingContent(EviloIcons.Link, stringResource(Res.string.source_http_consent), stringResource(Res.string.settings_http_description)) }
-            SettingsDivider()
-            SettingsSearchAnchor("security.loading") { EviloSettingContent(EviloIcons.Book, stringResource(Res.string.settings_signed_loading), stringResource(Res.string.settings_signed_loading_description)) }
+            SettingsSearchAnchor("security.http") { EviloSettingContent(EviloIcons.Link,
+                stringResource(Res.string.settings_experience_network_title), stringResource(Res.string.settings_experience_network_summary)) }
         } }
-        item(key = "security.safety") { SettingsSearchAnchor("security.safety") { Text(stringResource(Res.string.plugin_safety), style = MaterialTheme.typography.bodyMedium) } }
-        item(key = "security.scope") { SettingsSearchAnchor("security.scope") { Text(stringResource(Res.string.more_reader_scope), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
     }
 }
 
 @Composable
-internal fun AppAboutScreen(host: HostDescriptor) {
+internal fun AppAboutScreen(host: HostDescriptor, dispatch: (PluginHomeIntent) -> Unit) {
     val uri = LocalUriHandler.current
     val toasts = LocalEviloToastState.current
     val errorTitle = stringResource(Res.string.home_error)
@@ -224,19 +220,25 @@ internal fun AppAboutScreen(host: HostDescriptor) {
     }
     LazyColumn(Modifier.fillMaxSize(), state = rememberSettingsListState(settingsLazyKeys(SettingsSection.ABOUT)),
         contentPadding = PaddingValues(EviloLayout.PagePadding), verticalArrangement = Arrangement.spacedBy(EviloSpacing.Large)) {
-        item(key = "about") { EviloSettingsGroup(stringResource(Res.string.settings_about)) {
-            SettingsSearchAnchor("about.version") { EviloSettingContent(EviloIcons.Info, stringResource(Res.string.app_name), stringResource(Res.string.more_about, host.appVersion, host.protocolMajor, host.protocolMinor)) }
+        item(key = "about") { EviloSettingsGroup(stringResource(Res.string.settings_experience_about)) {
+            SettingsSearchAnchor("about.version") { EviloSettingContent(EviloIcons.Info, stringResource(Res.string.app_name),
+                stringResource(Res.string.settings_experience_app_version, host.appVersion)) }
             SettingsDivider()
             SettingsSearchAnchor("about.project") { SettingLink(EviloIcons.Link, stringResource(Res.string.settings_project), "github.com/crowforkotlin/evilo") { open("https://github.com/crowforkotlin/evilo") } }
         } }
         item(key = "about.licenses") { EviloSettingsGroup(stringResource(Res.string.settings_licenses)) {
-            Column(Modifier.padding(EviloSpacing.Large), verticalArrangement = Arrangement.spacedBy(EviloSpacing.Medium)) {
-                Text(stringResource(Res.string.settings_license_description), style = MaterialTheme.typography.bodyMedium)
-                SettingsSearchAnchor("about.licenses") { OutlinedButton(onClick = { open("https://github.com/crowforkotlin/evilo/blob/main/LICENSE") }) { Text(stringResource(Res.string.settings_licenses)) } }
-                SettingsSearchAnchor("about.font_license") {
-                    OutlinedButton(onClick = { open("https://github.com/crowforkotlin/evilo/blob/main/evilo-app/src/commonMain/composeResources/files/ChillRound-OFL.txt") }) {
-                        Text(stringResource(Res.string.settings_font_license))
-                    }
+            SettingsSearchAnchor("about.licenses") {
+                SettingLink(EviloIcons.Book, stringResource(Res.string.settings_experience_open_source),
+                    stringResource(Res.string.settings_experience_open_source_summary)) { dispatch(PluginHomeIntent.ShowLibraries) }
+            }
+            SettingsDivider()
+            SettingLink(EviloIcons.Link, stringResource(Res.string.settings_licenses), stringResource(Res.string.app_name)) {
+                open("https://github.com/crowforkotlin/evilo/blob/main/LICENSE")
+            }
+            SettingsDivider()
+            SettingsSearchAnchor("about.font_license") {
+                SettingLink(EviloIcons.Book, stringResource(Res.string.settings_font_license), "SIL Open Font License 1.1") {
+                    open("https://github.com/crowforkotlin/evilo/blob/main/evilo-app/src/commonMain/composeResources/files/ChillRound-OFL.txt")
                 }
             }
         } }
@@ -254,11 +256,11 @@ private fun sectionIcon(section: SettingsSection) = when (section) {
 
 @Composable
 private fun sectionDescription(section: SettingsSection) = stringResource(when (section) {
-    SettingsSection.BROWSE -> Res.string.settings_browse_description
-    SettingsSection.PLUGINS -> Res.string.settings_plugins_description
-    SettingsSection.IMAGES -> Res.string.settings_images_description
-    SettingsSection.APPEARANCE -> Res.string.appearance_description
-    SettingsSection.FONTS -> Res.string.appearance_fonts_description
-    SettingsSection.SECURITY -> Res.string.more_safety_description
-    else -> Res.string.settings_license_description
+    SettingsSection.BROWSE -> Res.string.settings_experience_browse_summary
+    SettingsSection.PLUGINS -> Res.string.settings_experience_plugins_summary
+    SettingsSection.IMAGES -> Res.string.settings_experience_images_summary
+    SettingsSection.APPEARANCE -> Res.string.settings_experience_appearance_summary
+    SettingsSection.FONTS -> Res.string.settings_experience_fonts_summary
+    SettingsSection.SECURITY -> Res.string.settings_experience_security_summary
+    else -> Res.string.settings_experience_about_summary
 })

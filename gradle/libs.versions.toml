@@ -1,10 +1,12 @@
 [versions]
+aboutlibraries = "15.0.4"
 agp = "9.1.1"
 android-compileSdk = "37"
 android-minSdk = "24"
 android-targetSdk = "37"
 androidx-activity = "1.13.0"
 androidx-core-splashscreen = "1.0.1"
+androidx-core = "1.18.0"
 coil = "3.6.3"
 composeMultiplatform = "1.12.2"
 datastore = "1.3.0"
@@ -22,13 +24,15 @@ room3 = "3.1.0-alpha03"
 sqlite = "2.8.0-alpha03"
 sqlite-wasm = "3.54.1-build1"
 wasmline = "1.0.0-beta1"
-evilo-plugin-sdk = "2.0.0"
+evilo-plugin-sdk = "2.0.1"
 
 [libraries]
+aboutlibraries-core = { module = "com.mikepenz:aboutlibraries-core", version.ref = "aboutlibraries" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 kotlinx-browser = { module = "org.jetbrains.kotlinx:kotlinx-browser", version.ref = "kotlinx-browser" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
 androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "androidx-core-splashscreen" }
+androidx-core = { module = "androidx.core:core", version.ref = "androidx-core" }
 androidx-datastore-core = { module = "androidx.datastore:datastore-core", version.ref = "datastore" }
 androidx-datastore-okio = { module = "androidx.datastore:datastore-core-okio", version.ref = "datastore" }
 androidx-room3-runtime = { module = "androidx.room3:room3-runtime", version.ref = "room3" }
@@ -70,6 +74,7 @@ wasmline-loader = { module = "io.github.crowforkotlin:wasmline-loader", version.
 wasmline-engine-pulley = { module = "io.github.crowforkotlin:wasmline-engine-pulley", version.ref = "wasmline" }
 
 [plugins]
+aboutlibraries = { id = "com.mikepenz.aboutlibraries.plugin", version.ref = "aboutlibraries" }
 androidApplication = { id = "com.android.application", version.ref = "agp" }
 androidMultiplatformLibrary = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
 composeMultiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }

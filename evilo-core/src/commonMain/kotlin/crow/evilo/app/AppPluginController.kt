@@ -1,6 +1,12 @@
 package crow.evilo.app
 
 import crow.evilo.architecture.LatestOperation
+import crow.evilo.architecture.closeResources
+import crow.evilo.feature.reader.ConfigurableMediaSourceSession
+import crow.evilo.feature.reader.PluginSessionClosedException
+import crow.evilo.storage.StoreLock
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import crow.evilo.plugin.catalog.CatalogListing
 import crow.evilo.plugin.catalog.InstalledPlugin
 import crow.evilo.plugin.catalog.PluginCatalogRepository
@@ -39,7 +45,17 @@ class AppPluginController(
     private val mutableState = MutableStateFlow(PluginConnectionState())
     val state = mutableState.asStateFlow()
     private val operations = LatestOperation(parentScope)
-    private var active: MediaSourceSession? = null
+    private var active: SessionOwner? = null
+    private val sessionLock = StoreLock()
+    private val ownedSessions = mutableListOf<SessionOwner>()
+
+    private class SessionOwner(val key: String, val session: MediaSourceSession) {
+        var attached = true
+        var references = 0
+        var closing = false
+        var disposed = false
+        val closeMutex = Mutex()
+    }
     private var closed = false
     private var serial = 0L
     private var loadStarted: TimeMark? = null
@@ -89,16 +105,126 @@ class AppPluginController(
         }
     }
 
-    fun closeActive() = replace(busy = false) { closeSession() }
-    fun invalidate(reason: String) = replace(busy = false) { closeSession(); error(reason) }
+    fun closeActive(force: Boolean = false) = replace(busy = false, forceClose = force) { }
+    fun invalidate(reason: String) = replace(busy = false, forceClose = true) { error(reason) }
+    /** Destructive source/install changes cannot leave a detached outgoing session authorized. */
+    suspend fun closeSessions(installationKeys: Set<String>) = withContext(NonCancellable) {
+        if (state.value.installationKey in installationKeys || state.value.active?.installationKey in installationKeys) {
+            closeActive(force = true)
+            awaitIdle()
+        }
+        val matching = sessionLock.withLock {
+            ownedSessions.filter { it.key in installationKeys }.onEach { it.attached = false; it.closing = true }
+        }
+        closeResources(*matching.map { owner -> suspend { disposeSession(owner) } }.toTypedArray())
+    }
+
     fun dismissError() { mutableState.update { it.copy(error = null) } }
     suspend fun awaitIdle() = operations.awaitIdle()
 
+    /**
+     * Mounted browser pages retain the original session through a closeable view.
+     * Navigation removes the active owner immediately, but does not invalidate outgoing
+     * image requests until the last mounted page has completed its disposal.
+     */
+    fun retainSession(session: MediaSourceSession): MediaSourceSession {
+        val owner = sessionLock.withLock {
+            if (closed) throw PluginSessionClosedException()
+            val found = ownedSessions.firstOrNull { it.session === session && !it.closing && !it.disposed }
+                ?: throw PluginSessionClosedException()
+            check(found.references < Int.MAX_VALUE) { "Session reference count overflow." }
+            found.references++
+            found
+        }
+        val lease = SessionLease(owner)
+        return if (session is ConfigurableMediaSourceSession) ConfigurableSessionLease(lease, session) else lease
+    }
+
+    /** Shutdown overrides mounted references and attempts every acquired session close. */
     suspend fun close() = withContext(NonCancellable) {
-        if (closed) return@withContext
-        closed = true
-        operations.close()
-        closeSession()
+        if (sessionLock.withLock { closed.also { closed = true } }) return@withContext
+        mutableState.update { it.copy(active = null, busy = false) }
+        closeResources(
+            { operations.close() },
+            {
+                val remaining = sessionLock.withLock {
+                    active = null
+                    ownedSessions.toList().onEach { it.attached = false; it.closing = true }
+                }
+                closeResources(*remaining.map { owner -> suspend { disposeSession(owner) } }.toTypedArray())
+            },
+        )
+    }
+
+    private inner class SessionLease(private val owner: SessionOwner) : MediaSourceSession {
+        private var released = false
+        private fun ensureAvailable() = sessionLock.withLock {
+            if (released || owner.closing || owner.disposed || closed) throw PluginSessionClosedException()
+        }
+        override val source = object : crow.evilo.plugin.api.MediaSource {
+            override val descriptor get() = owner.session.source.descriptor
+            override suspend fun execute(operation: crow.evilo.plugin.api.PluginOperation): crow.evilo.plugin.api.PluginResult {
+                ensureAvailable()
+                return owner.session.source.execute(operation).also { ensureAvailable() }
+            }
+            override suspend fun close() = this@SessionLease.close()
+        }
+        override val verifiedManifestSha256 get() = owner.session.verifiedManifestSha256
+        override fun approveImageRequest(url: String, headers: Map<String, String>): crow.evilo.plugin.api.SourceRequest {
+            ensureAvailable()
+            return owner.session.approveImageRequest(url, headers)
+        }
+        override suspend fun imageBytes(url: String, headers: Map<String, String>): ByteArray {
+            ensureAvailable()
+            return owner.session.imageBytes(url, headers).also { ensureAvailable() }
+        }
+        override suspend fun imageBytes(url: String, headers: Map<String, String>,
+            onProgress: (crow.evilo.network.ktor.HttpTransferProgress) -> Unit): ByteArray {
+            ensureAvailable()
+            return owner.session.imageBytes(url, headers, onProgress).also { ensureAvailable() }
+        }
+        override fun externalStreamUrl(stream: crow.evilo.model.MediaStream): String {
+            ensureAvailable()
+            return owner.session.externalStreamUrl(stream)
+        }
+        fun grant(delegate: ConfigurableMediaSourceSession, action: String, account: String, secret: String): crow.evilo.plugin.api.PluginCredentialReference {
+            ensureAvailable()
+            return delegate.grantCredential(action, account, secret)
+        }
+        fun revoke(delegate: ConfigurableMediaSourceSession, reference: crow.evilo.plugin.api.PluginCredentialReference) {
+            ensureAvailable()
+            delegate.revokeCredential(reference)
+        }
+        override suspend fun close() = withContext(NonCancellable) {
+            val dispose = sessionLock.withLock {
+                if (released) false else {
+                    released = true
+                    check(owner.references > 0)
+                    owner.references--
+                    (!owner.attached && owner.references == 0 && !owner.disposed).also { if (it) owner.closing = true }
+                }
+            }
+            if (dispose) disposeSession(owner)
+        }
+    }
+
+    private class ConfigurableSessionLease(private val lease: SessionLease,
+        private val delegate: ConfigurableMediaSourceSession) : ConfigurableMediaSourceSession, MediaSourceSession by lease {
+        override val configuration get() = delegate.configuration
+        override fun grantCredential(actionId: String, accountId: String, secret: String) = lease.grant(delegate, actionId, accountId, secret)
+        override fun revokeCredential(reference: crow.evilo.plugin.api.PluginCredentialReference) = lease.revoke(delegate, reference)
+    }
+
+    private suspend fun disposeSession(owner: SessionOwner): Unit = withContext(NonCancellable) {
+        owner.closeMutex.withLock {
+            if (sessionLock.withLock { owner.disposed }) return@withLock
+            // Keep failed closes tracked so shutdown retries and still closes other owners.
+            owner.session.close()
+            sessionLock.withLock {
+                owner.disposed = true
+                ownedSessions.remove(owner)
+            }
+        }
     }
 
     private suspend fun acquire(plugin: crow.evilo.plugin.catalog.CatalogPlugin, release: PluginRelease,
@@ -123,7 +249,11 @@ class AppPluginController(
                 val installation = repository.state.value.installed.firstOrNull { it.key == key } ?: error("This plugin was uninstalled.")
                 require(repository.installationBlockReason(installation) == null) { repository.installationBlockReason(installation).orEmpty() }
                 require(repository.state.value.selectedKind in session.source.descriptor.kinds) { "The content type changed." }
-                active = session
+                sessionLock.withLock {
+                    val owner = SessionOwner(key, session)
+                    ownedSessions += owner
+                    active = owner
+                }
                 mutableState.update { it.copy(active = ActivePlugin(key, session)) }
                 retained = true
             }
@@ -143,10 +273,14 @@ class AppPluginController(
         }
     }
 
-    private suspend fun closeSession() = withContext(NonCancellable) {
-        val previous = active
-        active = null
-        previous?.close()
+    private suspend fun closeSession(force: Boolean = false) = withContext(NonCancellable) {
+        val previous = sessionLock.withLock {
+            val owner = active
+            active = null
+            owner?.attached = false
+            owner?.takeIf { (force || it.references == 0) && !it.disposed }?.also { it.closing = true }
+        }
+        if (previous != null) disposeSession(previous)
     }
 
     private fun phase(token: Long, phase: PluginLoadPhase) {
@@ -162,7 +296,7 @@ class AppPluginController(
     private fun finishTimings(timings: List<PluginLoadTiming>, elapsed: Long): List<PluginLoadTiming> =
         timings.map { if (it.finishedAtMs == null) it.copy(finishedAtMs = elapsed) else it }
 
-    private fun replace(busy: Boolean = true, key: String? = null, block: suspend (Long) -> Unit) {
+    private fun replace(busy: Boolean = true, key: String? = null, forceClose: Boolean = false, block: suspend (Long) -> Unit) {
         if (closed) return
         val token = ++serial
         operations.launch(
@@ -177,6 +311,6 @@ class AppPluginController(
                 val elapsed = loadStarted?.elapsedNow()?.inWholeMilliseconds ?: 0L
                 mutableState.update { it.copy(busy = false, phase = null, loadTimings = finishTimings(it.loadTimings, elapsed)) }
             },
-        ) { closeSession(); block(token) }
+        ) { closeSession(forceClose); block(token) }
     }
 }

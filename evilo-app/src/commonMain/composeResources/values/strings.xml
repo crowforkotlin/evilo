@@ -89,8 +89,8 @@
     <string name="more_appearance">Appearance</string>
     <string name="more_system_theme">Follow system appearance</string>
     <string name="more_system_theme_description">Light and dark colors follow your device or browser setting.</string>
-    <string name="more_font">App font</string>
-    <string name="more_font_description">Use SYSTEM DEFAULT, or download a font and apply it across all pages. Downloading does not apply it automatically.</string>
+    <string name="more_font">Fonts</string>
+    <string name="more_font_description">Download a font, then tap Apply.</string>
     <string name="more_show_nsfw">Show NSFW plugins</string>
     <string name="more_nsfw_description">Hidden by default. Enabling this may show adult descriptions and icons.</string>
     <string name="more_safety">Plugin Safety</string>
@@ -333,16 +333,13 @@
     <string name="plugin_install_permission_summary">Installing allows this plugin to load content and make requests through the host.</string>
     <string name="font_system_default">SYSTEM DEFAULT</string>
     <string name="font_system_description">Use the platform default font. No download or font file required.</string>
-    <string name="font_half_description">Rounded stroke ends and narrow characters for body text.</string>
-    <string name="font_full_description">Rounded strokes and corners with a softer appearance.</string>
-    <string name="font_wenkai_description">Handwritten, regular-script letterforms.</string>
-    <string name="font_download">Download font</string>
-    <string name="font_apply">Apply font</string>
+    <string name="font_download">Download</string>
+    <string name="font_apply">Apply</string>
     <string name="font_applied">Applied</string>
     <string name="font_applying">Applying…</string>
     <string name="font_progress">Downloading: %1$d%%</string>
     <string name="font_download_size">Download size: %1$d KiB</string>
     <string name="font_downloaded_size">Downloaded: %1$d KiB</string>
     <string name="font_source">Font release and source</string>
-    <string name="font_network_note">Downloads use the published Gitee release and its approved HTTPS attachment CDN. Browsers still require CORS access; storage quotas and eviction apply. The release supplies no checksums or license text. A stored SHA-256 detects later local changes, not publisher identity.</string>
+    <string name="font_network_note">Downloads use the published Gitee release and its approved HTTPS attachment CDN. The catalog supplies each file\'s size and SHA-256; evilo verifies both before decoding. Browsers still require CORS access, and storage quotas and eviction apply. The catalog itself is not signed by evilo\'s plugin keys; checksums detect transfer or local changes, not a compromised publisher.</string>
 </resources>

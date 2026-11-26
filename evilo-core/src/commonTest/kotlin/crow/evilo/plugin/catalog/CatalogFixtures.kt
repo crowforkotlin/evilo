@@ -49,7 +49,7 @@ internal fun pluginCatalog(plugins: List<CatalogPlugin> = listOf(catalogPlugin()
 )
 
 internal fun CatalogPlugin.descriptor(release: PluginRelease) = PluginDescriptor(
-    id, name, release.version, release.versionCode, release.kinds, release.languages,
+    id, name, release.version, release.versionCode, release.kinds, release.languages, protocol = release.protocol,
 )
 
 internal fun compactCatalogJson(plugin: CatalogPlugin = catalogPlugin()): JsonObject {

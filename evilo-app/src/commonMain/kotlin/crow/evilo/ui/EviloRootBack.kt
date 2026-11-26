@@ -74,7 +74,9 @@ internal fun rememberEviloRootBackAction(atRoot: Boolean, navigationKey: Any?, i
     val again = stringResource(Res.string.navigation_back_again_exit)
     val closeWindow = stringResource(Res.string.navigation_close_window)
     val focused = LocalWindowInfo.current.isWindowFocused
-    val active = enabled && atRoot && !imeVisible && delegate.foreground
+    // The native IME handles Back before default-priority application callbacks.
+    // Never unregister the root callback while its hide/inset update is pending.
+    val active = enabled && atRoot && delegate.foreground
     val latestActive by rememberUpdatedState(active)
     val latestAgain by rememberUpdatedState(again)
     val latestCloseWindow by rememberUpdatedState(closeWindow)

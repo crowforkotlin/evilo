@@ -25,7 +25,7 @@ class AppFontsTest {
             files.write(font, bytes)
             assertContentEquals(bytes, FileSystemFontFiles(directory.absolutePath.toPath()).read(font))
             assertFalse(directory.resolve("${font.id}.part").exists())
-            directory.resolve("${font.id}.ttf").writeBytes(byteArrayOf(0, 1, 0, 0))
+            directory.resolve("${font.id}-${font.sha256}.ttf").writeBytes(byteArrayOf(0, 1, 0, 0))
             assertFailsWith<IllegalStateException> { files.read(font) }
         } finally { directory.deleteRecursively() }
     }

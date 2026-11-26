@@ -23,15 +23,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ClipOp
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import crow.evilo.appearance.AppearanceSettings
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -67,74 +68,98 @@ internal fun themeRevealRadius(origin: Offset, size: Size): Float = hypot(
     maxOf(origin.x, size.width - origin.x), maxOf(origin.y, size.height - origin.y),
 )
 
+private class ThemeFrameRequest(val completion: CompletableDeferred<IntSize> = CompletableDeferred())
+private class ThemeDrawRequest(
+    val appearance: AppearanceSettings,
+    val revision: Long,
+    val completion: CompletableDeferred<Unit> = CompletableDeferred(),
+)
+
 /**
- * Keep one app composition and one plugin/session owner. A single in-memory old-theme
- * frame covers the new theme outside an expanding circle; no file/export or second UI
- * tree is created. A failed/stalled preference write never leaves input masked forever.
+ * One app/session tree, two bounded display-list layers. Request an actual old-theme
+ * draw before capture, then record the committed theme into the other layer. An
+ * immutable in-memory frame preserves nested child drawings; the retained display
+ * list is an optional fallback if readback is unavailable. Failed writes release
+ * both without changing the theme; reduced motion applies directly.
  */
 @Composable
 internal fun EviloThemeRevealHost(appearance: AppearanceSettings, revision: Long, saving: Boolean,
     content: @Composable () -> Unit) {
-    val layer = rememberGraphicsLayer()
+    val firstLayer = rememberGraphicsLayer()
+    val secondLayer = rememberGraphicsLayer()
+    var useFirstLayer by remember { mutableStateOf(true) }
+    val liveLayer = if (useFirstLayer) firstLayer else secondLayer
     val scope = rememberCoroutineScope()
     val state = remember { EviloThemeRevealState() }
     val latestAppearance by rememberUpdatedState(appearance)
     val latestRevision by rememberUpdatedState(revision)
     val latestSaving by rememberUpdatedState(saving)
     var viewport by remember { mutableStateOf(IntSize.Zero) }
-    var oldFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    var frozenLayer by remember { mutableStateOf<GraphicsLayer?>(null) }
+    var frozenFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    var frozenSize by remember { mutableStateOf(IntSize.Zero) }
+    var frameRequest by remember { mutableStateOf<ThemeFrameRequest?>(null) }
+    var drawRequest by remember { mutableStateOf<ThemeDrawRequest?>(null) }
     var center by remember { mutableStateOf(Offset.Zero) }
     val progress = remember { Animatable(1f) }
     val circle = remember { Path() }
-    var nextThemeDraw by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
 
     SideEffect {
         state.request = { requestedOrigin, action ->
             if (!state.running) {
                 val pixels = viewport.width.toLong() * viewport.height.toLong()
                 val scale = scope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
-                if (pixels !in 1..ThemeRevealMaxPixels || scale == 0f) {
-                    action()
-                } else {
+                if (pixels !in 1..ThemeRevealMaxPixels || scale == 0f) action()
+                else {
                     state.running = true
                     scope.launch {
                         try {
                             val before = latestAppearance
                             val beforeRevision = latestRevision
-                            val capturedSize = viewport
-                            // A graphics frame is optional presentation, not a condition of saving.
-                            val captured = try {
-                                withTimeoutOrNull(500) { layer.toImageBitmap() }
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                null
+                            // Request one actual old-theme draw before reusing its display list.
+                            val frame = ThemeFrameRequest()
+                            frameRequest = frame
+                            val drawnSize = withTimeoutOrNull(1_000) { frame.completion.await() }
+                            frameRequest = null
+                            if (drawnSize == null || drawnSize != viewport) {
+                                action()
+                                return@launch
                             }
-                            if (captured == null || viewport != capturedSize) {
+                            // Read back only after the requested frame has been recorded.
+                            // A failed readback must not abort the preference action or mask.
+                            frozenFrame = try {
+                                withTimeoutOrNull(2_000) { liveLayer.toImageBitmap() }
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { null }
+                            if (drawnSize != viewport) {
                                 action()
                                 return@launch
                             }
                             center = themeRevealOrigin(requestedOrigin,
-                                Size(capturedSize.width.toFloat(), capturedSize.height.toFloat()))
+                                Size(drawnSize.width.toFloat(), drawnSize.height.toFloat()))
                             progress.snapTo(0f)
-                            oldFrame = captured
+                            frozenSize = drawnSize
+                            frozenLayer = liveLayer
+                            // From now until finally, never record over the old-theme layer.
+                            useFirstLayer = !useFirstLayer
                             action()
                             val completed = withTimeoutOrNull(5_000) {
                                 snapshotFlow { latestRevision to latestSaving }
                                     .first { (number, busy) -> number != beforeRevision && !busy }
                             }
-                            if (completed != null && latestAppearance != before && viewport == capturedSize) {
-                                // The root has recomposed with the committed colors, but its
-                                // first draw must finish before revealing any of that content.
-                                val drawn = CompletableDeferred<Unit>()
-                                nextThemeDraw = drawn
-                                if (withTimeoutOrNull(1_000) { drawn.await(); true } == true) {
+                            if (completed != null && latestAppearance != before && viewport == drawnSize) {
+                                val nextDraw = ThemeDrawRequest(latestAppearance, latestRevision)
+                                drawRequest = nextDraw
+                                if (withTimeoutOrNull(1_000) { nextDraw.completion.await(); true } == true) {
                                     progress.animateTo(1f, tween(ThemeRevealDurationMillis, easing = EviloMotion.Easing))
                                 }
                             }
                         } finally {
-                            nextThemeDraw = null
-                            oldFrame = null
+                            frameRequest = null
+                            drawRequest = null
+                            frozenLayer = null
+                            frozenFrame = null
+                            frozenSize = IntSize.Zero
                             state.running = false
                         }
                     }
@@ -147,17 +172,24 @@ internal fun EviloThemeRevealHost(appearance: AppearanceSettings, revision: Long
         Box(Modifier.fillMaxSize().onSizeChanged { viewport = it }
             .eviloTransitionInput(!state.running)
             .drawWithContent {
-                layer.record { this@drawWithContent.drawContent() }
-                drawLayer(layer)
-                nextThemeDraw?.complete(Unit)
-                val frame = oldFrame
-                // Resizing cannot stretch an old frame over a newly laid out window.
-                if (frame != null && frame.width == size.width.toInt() && frame.height == size.height.toInt()) {
+                liveLayer.record { this@drawWithContent.drawContent() }
+                drawLayer(liveLayer)
+                frameRequest?.completion?.complete(IntSize(size.width.toInt(), size.height.toInt()))
+                drawRequest?.let { request ->
+                    if (appearance == request.appearance && revision == request.revision && !saving)
+                        request.completion.complete(Unit)
+                }
+                // Resizing must not stretch a retained old drawing over a new viewport.
+                val oldLayer = frozenLayer
+                if (oldLayer != null && frozenSize.width == size.width.toInt() && frozenSize.height == size.height.toInt()) {
                     val radius = themeRevealRadius(center, size) * progress.value
                     circle.reset()
                     circle.addOval(Rect(center.x - radius, center.y - radius,
                         center.x + radius, center.y + radius))
-                    clipPath(circle, ClipOp.Difference) { drawImage(frame) }
+                    clipPath(circle, ClipOp.Difference) {
+                        val frame = frozenFrame
+                        if (frame != null) drawImage(frame) else drawLayer(oldLayer)
+                    }
                 }
             }) { content() }
     }

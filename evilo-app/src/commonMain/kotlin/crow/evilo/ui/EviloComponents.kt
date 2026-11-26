@@ -6,6 +6,48 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.backhandler.PredictiveBackHandler
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import kotlinx.coroutines.flow.collect
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import crow.evilo.app.resources.text_tooltip_show_full
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
@@ -16,14 +58,28 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -32,7 +88,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import crow.evilo.search.SearchHistoryScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,8 +101,11 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import crow.evilo.app.resources.Res
 import crow.evilo.app.resources.home_clear_search
+import crow.evilo.app.resources.plan_visual_search_close
+import crow.evilo.app.resources.plan_visual_search_submit
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -56,93 +118,356 @@ internal fun EviloSearchField(
     onSearch: ((String) -> Unit)? = null,
     historyScope: SearchHistoryScope? = null,
     showHistory: Boolean = true,
+    textFieldModifier: Modifier = Modifier,
+    onClose: (() -> Unit)? = null,
+    searchIconActionable: Boolean = false,
+    searchContentDescription: String? = null,
+    closeContentDescription: String? = null,
+    focusRequester: FocusRequester? = null,
 ) {
+    val existingTransfer = LocalEviloSearchTransfer.current
+    if (existingTransfer == null) {
+        EviloSearchTransferHost(modifier, enabled) {
+            EviloSearchField(value, onValueChange, hint, enabled = enabled, onSearch = onSearch,
+                historyScope = historyScope, showHistory = showHistory, textFieldModifier = textFieldModifier,
+                onClose = onClose, searchIconActionable = searchIconActionable,
+                searchContentDescription = searchContentDescription, closeContentDescription = closeContentDescription,
+                focusRequester = focusRequester)
+        }
+        return
+    }
     val colors = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val inputEnabled = enabled && LocalEviloPageActive.current
+    val latestInputEnabled by rememberUpdatedState(inputEnabled)
     val histories = LocalEviloSearchHistory.current
     val entries = histories?.entries?.collectAsState()?.value.orEmpty()
+    val editor = remember(historyScope) { EviloSearchEditor(value) }
+    if (editor.synchronize(value)) existingTransfer.cancel()
+    val interactions = remember { MutableInteractionSource() }
     var focused by remember { mutableStateOf(false) }
     var skipBlurHistory by remember { mutableStateOf(false) }
     val latestValue by rememberUpdatedState(value)
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
-    Surface(Modifier.fillMaxWidth(), shape = CircleShape, color = colors.surfaceContainerHighest,
-        border = BorderStroke(EviloLayout.BorderWidth, colors.outlineVariant),
-        shadowElevation = EviloElevation.AppBar) {
-    TextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = Modifier.fillMaxWidth().onFocusChanged { state ->
-            if (focused && !state.isFocused) {
-                if (!skipBlurHistory && historyScope != null && onSearch == null) {
-                    histories?.record(historyScope, latestValue)
-                }
-                skipBlurHistory = false
-            }
-            if (state.isFocused) skipBlurHistory = false
-            focused = state.isFocused
-        },
-        enabled = inputEnabled,
-        singleLine = true,
-        shape = CircleShape,
-        textStyle = MaterialTheme.typography.bodyMedium,
-        placeholder = { Text(hint, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = { Icon(EviloIcons.Search, null) },
-        trailingIcon = {
-            AnimatedVisibility(value.isNotEmpty(),
-                enter = fadeIn(EviloMotion.componentSpec()) + scaleIn(EviloMotion.componentSpec(), initialScale = 0.92f),
-                exit = fadeOut(EviloMotion.exitSpec()) + scaleOut(EviloMotion.exitSpec(), targetScale = 0.92f)) {
-                IconButton(onClick = { onValueChange("") }, enabled = inputEnabled && value.isNotEmpty()) {
-                    Icon(EviloIcons.Close, stringResource(Res.string.home_clear_search))
-                }
-            }
-        },
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = {
-            if (historyScope != null) histories?.record(historyScope, latestValue)
-            onSearch?.invoke(latestValue)
+    val latestSearch by rememberUpdatedState(onSearch)
+    val latestClose by rememberUpdatedState(onClose)
+    val submit: () -> Unit = {
+        if (latestInputEnabled) {
+            existingTransfer.cancel()
+            val term = editor.value.text
+            if (historyScope != null) histories?.record(historyScope, term)
+            latestSearch?.invoke(term)
             skipBlurHistory = focused
             focus.clearFocus()
-        }),
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = colors.surfaceContainerHighest,
-            unfocusedContainerColor = colors.surfaceContainerHighest,
-            disabledContainerColor = colors.surfaceContainer,
-            focusedTextColor = colors.onSurface,
-            unfocusedTextColor = colors.onSurface,
-            focusedPlaceholderColor = colors.onSurfaceVariant,
-            unfocusedPlaceholderColor = colors.onSurfaceVariant,
-            focusedLeadingIconColor = colors.primary,
-            unfocusedLeadingIconColor = colors.onSurfaceVariant,
-            focusedIndicatorColor = Color.Transparent,
-            unfocusedIndicatorColor = Color.Transparent,
-            disabledIndicatorColor = Color.Transparent,
-        ),
-    )
+            keyboard?.hide()
+        }
     }
-    val history = historyScope?.let { entries[it] }.orEmpty()
-    AnimatedVisibility(showHistory && inputEnabled && history.isNotEmpty(),
-        enter = fadeIn(EviloMotion.componentSpec()), exit = fadeOut(EviloMotion.exitSpec())) {
-        if (historyScope != null && histories != null) EviloSearchHistoryChips(history,
-            onPick = { term ->
-                onValueChange(term)
-                histories.record(historyScope, term)
-                onSearch?.invoke(term)
+    val close: () -> Unit = {
+        if (latestInputEnabled) {
+            existingTransfer.cancel()
+            val override = latestClose
+            if (override != null) {
                 skipBlurHistory = focused
                 focus.clearFocus()
-            },
-            onRemove = { term -> histories.remove(historyScope, term) },
-            onClear = { histories.clear(historyScope) })
+                keyboard?.hide()
+                override()
+            } else onValueChange("")
+        }
     }
+    val textStyle = MaterialTheme.typography.bodyMedium
+    // A neutral surface and a restrained outline distinguish the field without a saturated fill.
+    val container = lerp(colors.surface, colors.surfaceContainerLow, 0.45f)
+    val outline = lerp(colors.outlineVariant, colors.onSurfaceVariant, if (focused) 0.4f else 0.2f)
+    SideEffect {
+        existingTransfer.fieldStyle = textStyle
+        existingTransfer.fieldColor = colors.onSurface
+        existingTransfer.acceptTerm = { term -> if (latestInputEnabled) editor.pickHistory(term) }
+    }
+    // Apply after the pointer focus event, which may otherwise replace our selection with its hit position.
+    LaunchedEffect(focused, inputEnabled) { if (focused && inputEnabled) editor.enterFocus() }
+    LaunchedEffect(inputEnabled) { if (!inputEnabled) existingTransfer.cancel() }
+    DisposableEffect(existingTransfer, editor) { onDispose { existingTransfer.cancel() } }
+    val fieldColors = TextFieldDefaults.colors(
+        focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+        disabledContainerColor = Color.Transparent,
+        focusedTextColor = colors.onSurface, unfocusedTextColor = colors.onSurface,
+        focusedPlaceholderColor = colors.onSurfaceVariant, unfocusedPlaceholderColor = colors.onSurfaceVariant,
+        focusedLeadingIconColor = colors.onSurfaceVariant, unfocusedLeadingIconColor = colors.onSurfaceVariant,
+        focusedTrailingIconColor = colors.onSurfaceVariant, unfocusedTrailingIconColor = colors.onSurfaceVariant,
+        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+        disabledIndicatorColor = Color.Transparent)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
+        Surface(Modifier.fillMaxWidth(), shape = CircleShape,
+            color = if (inputEnabled) container else colors.surfaceContainerLow,
+            border = BorderStroke(EviloLayout.BorderWidth, outline), shadowElevation = EviloElevation.AppBar) {
+            CompositionLocalProvider(LocalTextSelectionColors provides TextSelectionColors(
+                handleColor = colors.primary, backgroundColor = colors.primary.copy(alpha = 0.2f))) {
+                BasicTextField(
+                    value = editor.value,
+                    onValueChange = { next ->
+                        if (latestInputEnabled) {
+                            if (next.text != editor.value.text) existingTransfer.cancel()
+                            if (editor.edit(next)) onValueChange(next.text)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = TextFieldDefaults.MinHeight)
+                        .then(textFieldModifier)
+                        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                        .onFocusChanged { state ->
+                            if (focused && !state.isFocused) {
+                                // Persist the query accepted while focused even when navigation deactivates this page.
+                                if (!skipBlurHistory && historyScope != null && onSearch == null) {
+                                    histories?.record(historyScope, latestValue)
+                                }
+                                skipBlurHistory = false
+                            }
+                            if (state.isFocused && !focused && latestInputEnabled) {
+                                editor.enterFocus()
+                                skipBlurHistory = false
+                            }
+                            focused = state.isFocused
+                        },
+                    enabled = inputEnabled, singleLine = true, interactionSource = interactions,
+                    textStyle = textStyle.copy(color = if (inputEnabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f)),
+                    cursorBrush = SolidColor(colors.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { submit() }, onDone = { submit() }),
+                    decorationBox = { innerTextField ->
+                        TextFieldDefaults.DecorationBox(
+                            value = editor.value.text, innerTextField = {
+                                // Capture the editable text slot, not the pill including its icons/padding.
+                                Box(Modifier.onGloballyPositioned { existingTransfer.positionField(it) }
+                                    .drawWithContent { if (existingTransfer.flight == null) drawContent() }) { innerTextField() }
+                            },
+                            enabled = inputEnabled, singleLine = true, visualTransformation = VisualTransformation.None,
+                            interactionSource = interactions, shape = CircleShape, colors = fieldColors,
+                            placeholder = { EviloAnimatedText(hint, Modifier.drawWithContent {
+                                if (existingTransfer.flight == null) drawContent()
+                            }, style = textStyle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = {
+                                if (searchIconActionable) {
+                                    IconButton(onClick = submit, enabled = inputEnabled,
+                                        modifier = Modifier.size(EviloLayout.MinimumTouchTarget)) {
+                                        Icon(EviloIcons.Search,
+                                            searchContentDescription ?: stringResource(Res.string.plan_visual_search_submit))
+                                    }
+                                } else Icon(EviloIcons.Search, null)
+                            },
+                            trailingIcon = {
+                                AnimatedVisibility(value.isNotEmpty() || onClose != null,
+                                    enter = fadeIn(EviloMotion.componentSpec()) + scaleIn(EviloMotion.componentSpec(), initialScale = 0.92f),
+                                    exit = fadeOut(EviloMotion.exitSpec()) + scaleOut(EviloMotion.exitSpec(), targetScale = 0.92f)) {
+                                    IconButton(onClick = close,
+                                        enabled = inputEnabled && (value.isNotEmpty() || onClose != null),
+                                        modifier = Modifier.size(EviloLayout.MinimumTouchTarget)) {
+                                        Icon(EviloIcons.Close, closeContentDescription ?: stringResource(
+                                            if (onClose != null) Res.string.plan_visual_search_close else Res.string.home_clear_search))
+                                    }
+                                }
+                            })
+                    })
+            }
+        }
+        val history = historyScope?.let { entries[it] }.orEmpty()
+        if (showHistory && historyScope != null && histories != null) EviloSearchHistoryChips(
+                if (showHistory && inputEnabled) history else emptyList(),
+                enabled = showHistory && inputEnabled,
+                onPick = { term ->
+                    if (latestInputEnabled) {
+                        skipBlurHistory = focused
+                        onValueChange(term)
+                        histories.record(historyScope, term)
+                        onSearch?.invoke(term)
+                        focus.clearFocus()
+                    }
+                },
+                onRemove = { term -> if (latestInputEnabled) histories.remove(historyScope, term) },
+                onClear = { if (latestInputEnabled) histories.clear(historyScope) })
+    }
+}
+
+/** Ellipsized UI text; pointer holds show full text until release, accessibility gets a timeout. */
+@Composable
+internal fun EviloEllipsisText(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    style: TextStyle = LocalTextStyle.current,
+    textAlign: TextAlign? = null,
+    maxLines: Int = 1,
+    minLines: Int = 1,
+    onTextLayout: (TextLayoutResult) -> Unit = {},
+    label: String = "ellipsis-text",
+    identity: Any? = Unit,
+    enabled: Boolean = true,
+    onClick: (() -> Unit)? = null,
+) {
+    val active = enabled && LocalEviloPageActive.current
+    val latestActive by rememberUpdatedState(active)
+    val latestClick by rememberUpdatedState(onClick)
+    var showing by remember(identity, text) { mutableStateOf(false) }
+    var held by remember(identity, text) { mutableStateOf(false) }
+    var bounds by remember(identity) { mutableStateOf<Rect?>(null) }
+    val fullTextLabel = stringResource(Res.string.text_tooltip_show_full)
+    LaunchedEffect(active) { if (!active) showing = false }
+    Box(modifier.onGloballyPositioned {
+        val positioned = it.boundsInWindow()
+        // Scrolling/resizing the anchor dismisses the old popup rather than detaching it from its text.
+        if (showing && bounds != positioned) showing = false
+        bounds = positioned
+    }.pointerInput(identity, text, active, onClick != null) {
+        if (active) awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val longPress = if (text.isNotBlank()) awaitLongPressOrCancellation(down.id)
+                else { waitForUpOrCancellation(); null }
+            if (longPress != null && latestActive) {
+                longPress.consume()
+                held = true
+                showing = true
+                try {
+                    // Ignore consumed movement after a hold; always observe the original pointer's release.
+                    do {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        event.changes.forEach { it.consume() }
+                    } while (event.changes.any { it.id == down.id && it.pressed })
+                } finally {
+                    showing = false
+                    held = false
+                }
+            } else if (latestClick != null && latestActive) {
+                val up = currentEvent.changes.firstOrNull { it.id == down.id && !it.pressed && !it.isConsumed }
+                if (up != null) { up.consume(); latestClick?.invoke() }
+            }
+        }
+    }.semantics(mergeDescendants = true) {
+        if (active && onClick != null) this.onClick { latestClick?.invoke(); true }
+        if (active && text.isNotBlank()) customActions = listOf(CustomAccessibilityAction(fullTextLabel) {
+            if (latestActive) { held = false; showing = true }
+            latestActive
+        })
+    }, propagateMinConstraints = true) {
+        EviloAnimatedText(text, color = color, style = style, textAlign = textAlign,
+            maxLines = maxLines, minLines = minLines, overflow = TextOverflow.Ellipsis,
+            onTextLayout = onTextLayout, label = label, identity = identity)
+        EviloFullTextTooltip(text, onDismiss = { showing = false }, anchorBounds = bounds,
+            visible = showing && active, timeoutMillis = if (held) null else 10_000L, held = held)
+    }
+}
+
+/**
+ * Held full-text popups cannot steal the source pointer; accessible/one-way popups accept focus.
+ * Keep this composable mounted and update [visible] to retain its exit animation. Hold owners
+ * pass [held] and a null timeout, then dismiss on release. No Close button or modal scrim.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+internal fun EviloFullTextTooltip(
+    text: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    anchorBounds: Rect? = null,
+    visible: Boolean = true,
+    timeoutMillis: Long? = 10_000L,
+    held: Boolean = false,
+) {
+    val active = LocalEviloPageActive.current
+    val latestDismiss by rememberUpdatedState(onDismiss)
+    val density = LocalDensity.current
+    val windowSize = LocalWindowInfo.current.containerSize
+    val gap = with(density) { EviloSpacing.Small.roundToPx() }
+    val maxWidth = with(density) {
+        if (windowSize.width > 0) (windowSize.width.toDp() - EviloSpacing.Small * 2).coerceAtLeast(1.dp)
+        else EviloLayout.ToastMaxWidth
+    }
+    val maxHeight = with(density) {
+        if (windowSize.height > 0) (windowSize.height.toDp() - EviloSpacing.Small * 2).coerceAtLeast(1.dp)
+        else EviloLayout.PermissionContentMaxHeight
+    }
+    val position = remember(anchorBounds, gap) { EviloTextTooltipPosition(anchorBounds, gap) }
+    val visibility = remember(text) { androidx.compose.animation.core.MutableTransitionState(false) }
+    visibility.targetState = visible && active
+    val accessibility = LocalAccessibilityManager.current
+    LaunchedEffect(visible, active, text, timeoutMillis, accessibility) {
+        if (visible && active && timeoutMillis != null) {
+            val requested = timeoutMillis.coerceIn(1_000L, 30_000L)
+            // Do not cap the accessibility service's recommended reading time.
+            val recommended = accessibility?.calculateRecommendedTimeoutMillis(requested,
+                containsIcons = false, containsText = true, containsControls = false) ?: requested
+            kotlinx.coroutines.delay(recommended)
+            latestDismiss()
+        }
+    }
+    if (!LocalInspectionMode.current) PredictiveBackHandler(enabled = visible && active) { progress ->
+        progress.collect { }
+        latestDismiss()
+    }
+    LaunchedEffect(active) { if (!active && visible) latestDismiss() }
+    var previousWindow by remember { mutableStateOf(windowSize) }
+    LaunchedEffect(windowSize) {
+        if (windowSize != previousWindow) { previousWindow = windowSize; latestDismiss() }
+    }
+    if (!visibility.currentState && !visibility.targetState && visibility.isIdle) return
+    Popup(popupPositionProvider = position, onDismissRequest = { latestDismiss() },
+        // Accessibility-opened popups can receive keyboard focus; a held pointer must keep its source owner.
+        properties = PopupProperties(focusable = visible && !held, dismissOnBackPress = visible && !held, dismissOnClickOutside = true)) {
+        AnimatedVisibility(visibility,
+            enter = fadeIn(EviloMotion.componentSpec()) + scaleIn(EviloMotion.componentSpec(), initialScale = 0.96f),
+            exit = fadeOut(EviloMotion.exitSpec()) + scaleOut(EviloMotion.exitSpec(), targetScale = 0.96f)) {
+            EviloGlassSurface(modifier.widthIn(max = minOf(EviloLayout.ToastMaxWidth, maxWidth))
+                .heightIn(max = minOf(EviloLayout.PermissionContentMaxHeight, maxHeight))
+                .onPreviewKeyEvent { event ->
+                    if (event.key == Key.Escape) {
+                        if (event.type == KeyEventType.KeyUp) latestDismiss()
+                        true
+                    } else false
+                }
+                .semantics {
+                    dismiss { latestDismiss(); true }
+                    liveRegion = LiveRegionMode.Polite
+                }, softContent = true) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(EviloSpacing.Large),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
+                    if (title != null) Text(title, Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+                    if (held) Text(text, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center)
+                    else SelectionContainer {
+                        Text(text, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private class EviloTextTooltipPosition(private val requestedAnchor: Rect?, private val gap: Int) : PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection,
+        popupContentSize: IntSize): IntOffset {
+        val anchor = requestedAnchor ?: Rect(anchorBounds.left.toFloat(), anchorBounds.top.toFloat(),
+            anchorBounds.right.toFloat(), anchorBounds.bottom.toFloat())
+        val maxX = (windowSize.width - popupContentSize.width - gap).coerceAtLeast(gap)
+        val maxY = (windowSize.height - popupContentSize.height - gap).coerceAtLeast(gap)
+        val x = (anchor.center.x - popupContentSize.width / 2f).roundToInt().coerceIn(gap, maxX)
+        val above = anchor.top.roundToInt() - popupContentSize.height - gap
+        val below = anchor.bottom.roundToInt() + gap
+        val y = when {
+            above >= gap -> above
+            below <= maxY -> below
+            else -> (anchor.center.y - popupContentSize.height / 2f).roundToInt()
+        }.coerceIn(gap, maxY)
+        return IntOffset(x, y)
     }
 }
 
 @Composable
 internal fun EviloSectionHeading(title: String, description: String? = null, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(EviloSpacing.ExtraSmall)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
+        EviloAnimatedText(title, style = MaterialTheme.typography.titleMedium)
         description?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            EviloAnimatedText(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -163,8 +488,8 @@ internal fun EviloEmptyState(
                     tint = MaterialTheme.colorScheme.onPrimaryContainer)
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
-                Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-                Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                EviloAnimatedText(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                EviloAnimatedText(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center)
             }
             action()
@@ -178,6 +503,7 @@ internal fun EviloSettingContent(
     title: String,
     description: String,
     modifier: Modifier = Modifier,
+    descriptionMaxLines: Int = Int.MAX_VALUE,
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
     Row(modifier.fillMaxWidth().padding(EviloSpacing.Large),
@@ -185,18 +511,36 @@ internal fun EviloSettingContent(
         EviloAnimatedIcon(icon, null, Modifier.size(EviloLayout.IconSize), tint = MaterialTheme.colorScheme.primary)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(EviloSpacing.ExtraSmall)) {
             EviloAnimatedText(title, style = MaterialTheme.typography.titleSmall)
-            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            EviloEllipsisText(description.trimEnd().trimEnd('.', '。'),
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp, lineHeight = 19.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = descriptionMaxLines)
         }
         trailingContent?.invoke()
     }
 }
 
+/** Labels are descriptive only; the Material Switch owns the sole toggle/ripple target. */
 @Composable
-internal fun EviloSettingsGroup(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface,
+internal fun EviloSettingSwitch(title: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier) {
+    val inputEnabled = enabled && LocalEviloPageActive.current
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Medium)) {
+        EviloAnimatedText(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        androidx.compose.material3.Switch(checked, onCheckedChange = onChange, enabled = inputEnabled,
+            modifier = Modifier.sizeIn(minWidth = EviloLayout.MinimumTouchTarget, minHeight = EviloLayout.MinimumTouchTarget).semantics {
+                contentDescription = title
+            })
+    }
+}
+
+@Composable
+internal fun EviloSettingsGroup(title: String, modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.surface, content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier, shape = MaterialTheme.shapes.large, color = color,
         border = BorderStroke(EviloLayout.BorderWidth, MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.fillMaxWidth()) {
-            Text(title, Modifier.padding(start = EviloSpacing.Large, end = EviloSpacing.Large, top = EviloSpacing.Large),
+            EviloAnimatedText(title, Modifier.padding(start = EviloSpacing.Large, end = EviloSpacing.Large, top = EviloSpacing.Large),
                 style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             content()
         }

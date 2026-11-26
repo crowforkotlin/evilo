@@ -10,11 +10,11 @@
     <string name="appearance_theme_position">%1$d / %2$d</string>
     <string name="appearance_view_all_themes">全屏查看所有主题</string>
     <string name="appearance_back_to_carousel">返回</string>
-    <string name="appearance_preset_teal">Evilo 青绿（默认）</string>
+    <string name="appearance_preset_teal">Evilo 青绿</string>
     <string name="appearance_preset_green_apple">青苹果</string>
     <string name="appearance_preset_lavender">薰衣草</string>
     <string name="appearance_preset_midnight_dusk">午夜暮色</string>
-    <string name="appearance_preset_monochrome">黑白</string>
+    <string name="appearance_preset_monochrome">默认</string>
     <string name="appearance_preset_dynamic">Android 动态取色</string>
     <string name="appearance_preset_custom">自定义</string>
     <string name="appearance_dynamic_description">Android 12 及以上使用壁纸颜色，其他平台使用 Evilo 青绿。</string>

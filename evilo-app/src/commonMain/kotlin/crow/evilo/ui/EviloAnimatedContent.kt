@@ -13,8 +13,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,11 +22,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.text
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /** Transparent replacement motion; the owning action keeps its touch target and current semantics. */
@@ -48,28 +41,6 @@ internal fun EviloAnimatedIcon(
         scaleIcon = true,
         label = label,
     ) { Icon(it, null, tint = tint) }
-}
-
-/** Replaces only the text, not its surrounding surface or layout padding. */
-@Composable
-internal fun EviloAnimatedText(
-    text: String,
-    modifier: Modifier = Modifier,
-    color: Color = Color.Unspecified,
-    style: TextStyle = LocalTextStyle.current,
-    textAlign: TextAlign? = null,
-    maxLines: Int = Int.MAX_VALUE,
-    overflow: TextOverflow = TextOverflow.Clip,
-    label: String = "text-replacement",
-) {
-    EviloReplacementTransition(
-        targetState = text,
-        modifier = modifier.clearAndSetSemantics { this.text = AnnotatedString(text) },
-        scaleIcon = false,
-        label = label,
-    ) {
-        Text(it, color = color, style = style, textAlign = textAlign, maxLines = maxLines, overflow = overflow)
-    }
 }
 
 @Composable

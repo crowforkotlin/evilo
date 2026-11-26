@@ -57,6 +57,17 @@ repository. Name files or symbols to request their current source and call paths
 If there is no index, use ordinary source inspection; do not create an index
 unless the user requests one.
 
+## Icon construction
+
+Use the shared `EviloIcons` family with the restored rounded Outline style.
+Do not replace it with the rejected oversized filled silhouettes. Use the existing
+2.2-unit rounded stroke for ordinary icons, simple regular recognizable geometry,
+and a 24-unit viewport. Preserve useful interior openings at inline sizes.
+
+All settings gears use one six-tooth Outline icon based on the supplied reference:
+uniform 2.8-unit stroke, rounded teeth/joins and a large hollow circular center.
+Do not use a solid gear or a separate page-local variant.
+
 ## Keep the plugin contract portable
 
 `EviloPluginService`, `EviloHostService`, and legacy `MangaSourceService` extend

@@ -11,7 +11,10 @@ import kotlinx.serialization.protobuf.ProtoNumber
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 @Serializable
-enum class ThemePreset { TEAL, GREEN_APPLE, LAVENDER, MIDNIGHT_DUSK, MONOCHROME, DYNAMIC, CUSTOM }
+enum class ThemePreset {
+    TEAL, GREEN_APPLE, LAVENDER, MIDNIGHT_DUSK, MONOCHROME, DYNAMIC, CUSTOM,
+    BLACK, WHITE, OCEAN, ROSE, SUNSET, FOREST, AMBER, ARCTIC, PLUM, SAND,
+}
 
 @Serializable
 enum class PageTransitionStyle { SLIDE, FADE, SLIDE_FADE }
@@ -27,7 +30,7 @@ data class CustomThemeColors(
 
 data class AppearanceSettings(
     val mode: ThemeMode = ThemeMode.SYSTEM,
-    val preset: ThemePreset = ThemePreset.TEAL,
+    val preset: ThemePreset = ThemePreset.MONOCHROME,
     val customColors: CustomThemeColors = CustomThemeColors(),
     val pageTransition: PageTransitionStyle = PageTransitionStyle.SLIDE_FADE,
 ) {
@@ -41,6 +44,12 @@ data class AppearanceSettings(
 interface AppearanceSettingsRepository {
     val appearanceSettings: Flow<AppearanceSettings>
     suspend fun updateAppearanceSettings(update: (AppearanceSettings) -> AppearanceSettings): AppearanceSettings
+}
+
+/** Retain historical enum indices, but present one Default black/white theme. */
+fun ThemePreset.currentPreset(): ThemePreset = when (this) {
+    ThemePreset.BLACK, ThemePreset.WHITE -> ThemePreset.MONOCHROME
+    else -> this
 }
 
 fun parseThemeColor(value: String): Int? = value.trim().removePrefix("#")

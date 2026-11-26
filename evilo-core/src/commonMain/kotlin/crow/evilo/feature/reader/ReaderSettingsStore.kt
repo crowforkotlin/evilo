@@ -22,7 +22,10 @@ data class ReaderSettingsState(
     val saving: Boolean = false,
     val storageError: Boolean = false,
     val error: String? = null,
-)
+    val workOverrides: List<ReaderWorkOverride> = emptyList(),
+) {
+    fun forWork(work: ReaderWorkKey): ReaderSettings = workOverrides.firstOrNull { it.work == work }?.applyTo(settings) ?: settings
+}
 
 sealed interface ReaderSettingsIntent {
     data object Reload : ReaderSettingsIntent
@@ -34,6 +37,14 @@ sealed interface ReaderSettingsIntent {
     data class TextSize(val value: Int) : ReaderSettingsIntent
     data class TextLineHeight(val value: Int) : ReaderSettingsIntent
     data class TextMargin(val value: Int) : ReaderSettingsIntent
+    data class ParagraphSpacing(val value: Int) : ReaderSettingsIntent
+    data class Spread(val value: ReaderSpread) : ReaderSettingsIntent
+    data class Crop(val value: ReaderCrop) : ReaderSettingsIntent
+    data class PageGap(val value: Int) : ReaderSettingsIntent
+    data class KeepScreenOn(val value: Boolean) : ReaderSettingsIntent
+    data class Orientation(val value: ReaderOrientation) : ReaderSettingsIntent
+    data class VolumeKeys(val value: Boolean) : ReaderSettingsIntent
+    data class Brightness(val value: Int?) : ReaderSettingsIntent
 }
 
 /** Publish settings only after the host preference transaction commits. */
@@ -50,7 +61,9 @@ class ReaderSettingsStore(
     suspend fun initialize() = mutex.withLock {
         try {
             val restored = repository.readerSettings.first().normalized()
-            mutable.update { it.copy(settings = restored, initialized = true, storageError = false, error = null) }
+            val overrides = (repository as? ReaderWorkSettingsRepository)?.readerWorkOverrides?.first().orEmpty()
+            mutable.update { it.copy(settings = restored, workOverrides = ReaderWorkOverrideLimits.normalized(overrides),
+                initialized = true, storageError = false, error = null) }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { mutable.update { it.copy(initialized = true, storageError = true, error = detail(failure)) } }
     }
@@ -75,12 +88,49 @@ class ReaderSettingsStore(
                         is ReaderSettingsIntent.TextSize -> mutable.value.settings.copy(textSizeSp = intent.value)
                         is ReaderSettingsIntent.TextLineHeight -> mutable.value.settings.copy(textLineHeightPercent = intent.value)
                         is ReaderSettingsIntent.TextMargin -> mutable.value.settings.copy(textMarginDp = intent.value)
+                        is ReaderSettingsIntent.ParagraphSpacing -> mutable.value.settings.copy(paragraphSpacingDp = intent.value)
+                        is ReaderSettingsIntent.Spread -> mutable.value.settings.copy(spread = intent.value)
+                        is ReaderSettingsIntent.Crop -> mutable.value.settings.copy(crop = intent.value)
+                        is ReaderSettingsIntent.PageGap -> mutable.value.settings.copy(pageGapDp = intent.value)
+                        is ReaderSettingsIntent.KeepScreenOn -> mutable.value.settings.copy(keepScreenOn = intent.value)
+                        is ReaderSettingsIntent.Orientation -> mutable.value.settings.copy(orientation = intent.value)
+                        is ReaderSettingsIntent.VolumeKeys -> mutable.value.settings.copy(volumeKeyNavigation = intent.value)
+                        is ReaderSettingsIntent.Brightness -> mutable.value.settings.copy(brightnessPercent = intent.value)
                         ReaderSettingsIntent.Reload -> return@withLock
                     }.normalized()
                     // An in-flight DataStore commit and the published setting must agree at shutdown.
                     withContext(NonCancellable) {
                         repository.setReaderSettings(next)
                         mutable.update { it.copy(settings = next, storageError = false, error = null) }
+                    }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) { mutable.update { it.copy(storageError = true, error = detail(failure)) } }
+                finally { mutable.update { it.copy(saving = false) } }
+            }
+        }
+    }
+
+    /** Only layout/direction/fit are work-local; other controls retain their global scope. */
+    fun setWorkSettings(work: ReaderWorkKey, settings: ReaderSettings) = saveWorkOverride(work,
+        ReaderWorkOverride(work, settings.layout, settings.direction, settings.fit))
+
+    fun clearWorkSettings(work: ReaderWorkKey) = saveWorkOverride(work, null)
+
+    val supportsWorkSettings: Boolean get() = repository is ReaderWorkSettingsRepository
+
+    private fun saveWorkOverride(work: ReaderWorkKey, value: ReaderWorkOverride?) {
+        val workRepository = repository as? ReaderWorkSettingsRepository ?: return
+        if (!lifetime.isActive || mutable.value.saving || !mutable.value.initialized || mutable.value.storageError) return
+        mutable.update { it.copy(saving = true) }
+        scope.launch {
+            mutex.withLock {
+                try {
+                    require(work.isValid()) { "Invalid reader work identifiers." }
+                    withContext(NonCancellable) {
+                        if (value == null) workRepository.clearReaderWorkOverride(work)
+                        else workRepository.setReaderWorkOverride(value)
+                        val restored = workRepository.readerWorkOverrides.first()
+                        mutable.update { it.copy(workOverrides = ReaderWorkOverrideLimits.normalized(restored), storageError = false, error = null) }
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) { mutable.update { it.copy(storageError = true, error = detail(failure)) } }

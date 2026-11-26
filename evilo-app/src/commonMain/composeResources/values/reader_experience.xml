@@ -1,0 +1,22 @@
+<resources>
+    <string name="reader_experience_seek">Reading position</string>
+    <string name="reader_experience_preview">Preview: %1$s</string>
+    <string name="reader_experience_preview_loading">Loading preview…</string>
+    <string name="reader_experience_preview_missing">No image</string>
+    <string name="reader_experience_preview_unavailable">Preview unavailable</string>
+    <string name="reader_experience_preview_text">Text section</string>
+    <string name="reader_experience_preview_stream">External video</string>
+    <string name="reader_experience_mode">Reading mode</string>
+    <string name="reader_experience_continuous_hint">Scroll through consecutive pages or text sections.</string>
+    <string name="reader_experience_paged_hint">Swipe one page or text section at a time.</string>
+    <string name="reader_experience_fit_page_hint">Keep the entire image visible without cropping.</string>
+    <string name="reader_experience_fit_width_hint">Fill the reading width. Scroll vertically to see tall images.</string>
+    <string name="reader_experience_indicator_title">Page indicator</string>
+    <string name="reader_experience_indicator_hint">Show the current page or section when controls are hidden.</string>
+    <string name="reader_experience_text_size">Text size</string>
+    <string name="reader_experience_line_height">Line height</string>
+    <string name="reader_experience_margin">Side margins</string>
+    <string name="reader_experience_value_sp">%1$d sp</string>
+    <string name="reader_experience_value_percent">%1$d%%</string>
+    <string name="reader_experience_value_dp">%1$d dp</string>
+</resources>

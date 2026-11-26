@@ -33,9 +33,10 @@ class EviloMotionTest {
     }
 
     @Test
-    fun predictiveSettlingSharesTheReplacementDuration() {
-        assertEquals(EviloMotion.ReplacementDurationMillis, EviloPredictiveMotion.CommitMillis)
-        assertEquals(EviloMotion.ReplacementDurationMillis, EviloPredictiveMotion.CancelMillis)
+    fun pageMotionUsesOneDistanceDurationAndCurve() {
+        assertEquals(20f, EviloMotion.PageSlideDistance.value)
+        assertEquals(460, EviloMotion.spatialSpec<Float>().durationMillis)
+        assertEquals(EviloMotion.Easing, EviloMotion.spatialSpec<Float>().easing)
     }
 
     @Test
