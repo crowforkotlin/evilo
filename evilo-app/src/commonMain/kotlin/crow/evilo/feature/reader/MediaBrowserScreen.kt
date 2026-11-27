@@ -146,7 +146,6 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
     var previewOpen by remember(session, kind) { mutableStateOf(false) }
     val previewTransition = updateTransition(previewOpen, label = "cover-preview")
     val previewRetained = mediaCoverPreviewRetained(previewTransition.currentState, previewTransition.targetState, previewTransition.isRunning)
-    val detailPreviewVisibility = previewTransition.detailCoverVisibility()
     val coverStatusBar = remember(session) { MutableStateFlow(false) }
     val imeVisible = eviloImeVisible()
     val controller = if (browserSession != null) {
@@ -355,7 +354,7 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
             displayed.page else displayed.listOrigin)
     CompositionLocalProvider(LocalEviloPageActive provides displayedActive,
         LocalMediaCoverTransitionContext provides coverContext,
-        LocalMediaCoverPreview provides MediaCoverPreviewContext(detailPreviewVisibility, previewRetained)) {
+        LocalMediaCoverPreview provides MediaCoverPreviewContext(previewOpen, previewRetained)) {
     val reading = readerHasPage(displayed, connected)
     ReaderPageSurface(if (reading) displayedReaderSettings.background else ReaderBackground.THEME) {
     BoxWithConstraints(Modifier.fillMaxSize().eviloTransitionInput(displayedActive)
@@ -473,10 +472,11 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
     }
     }
     }
-    previewTransition.AnimatedVisibility(visible = { it }, enter = EnterTransition.None, exit = ExitTransition.None) {
+    previewTransition.AnimatedVisibility(visible = { it }, enter = fadeIn(EviloMotion.spatialSpec()),
+        exit = fadeOut(EviloMotion.spatialSpec())) {
         val target = previewTarget
         if (target != null && images != null) CompositionLocalProvider(LocalEviloPageActive provides (pageActive && previewOpen)) {
-            MediaCoverPreview(target, images, coverTransitions, this,
+            MediaCoverPreview(target, images, coverTransitions,
                 visible = previewOpen, enabled = pageActive && previewOpen,
                 onDismiss = { previewOpen = false }, onPluginDetails = onPluginDetails)
         }
@@ -850,8 +850,7 @@ private fun mediaCoverChrome(transitions: SharedTransitionScope,
     val headerFade = if (fadeWithHeader && headerVisibility != null) with(headerVisibility) {
         Modifier.animateEnterExit(enter, exit)
     } else Modifier
-    val previewFade = if (preview != null) with(preview.visibility) { Modifier.animateEnterExit(enter, exit) } else Modifier
-    return overlay.then(pageFade).then(headerFade).then(previewFade)
+    return overlay.then(pageFade).then(headerFade)
 }
 
 @Composable
@@ -952,7 +951,8 @@ internal fun mediaCoverSharedModifier(coverKey: MediaCoverKey?, transitions: Sha
         else Modifier
     }
     val previewShared = if (previewEligible && coverKey != null && preview != null && header != null) {
-        mediaCoverPreviewBounds(transitions, MediaCoverPreviewKey(coverKey, header.mode), preview.visibility, shape, preview = false)
+        mediaCoverPreviewModifier(transitions, MediaCoverPreviewKey(coverKey, header.mode),
+            visible = !preview.open, shape = shape, zIndexInOverlay = 2f)
     } else Modifier
     val shared = with(transitions) {
         if (visibility != null && coverKey != null) {

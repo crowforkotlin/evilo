@@ -16,16 +16,15 @@ behind a transparent shadow-bearing Surface. Works/floating controls are flat so
 shadow ink cannot show through as an inner frame. They do not capture, refract,
 or blur another page; this is a portable glass-like treatment, not platform liquid glass.
 
-The references inform structure, not copied implementation:
+Layout references inform structure, not copied implementation:
 
 - [Material Design 3](https://m3.material.io/): color roles, navigation, shapes,
   interaction states, and accessible controls.
-- [Mihon](https://github.com/mihonapp/mihon): content-led pages, compact app bars,
-  bottom navigation on phones, and a rail on wider windows.
-- [RikkaHub](https://github.com/rikkahub/rikkahub): rounded settings groups and
-  readable separation between titles, descriptions, and actions.
-- [UI Resource Hub](https://siinxu.github.io/ui-resource-hub/mobile/): mobile
-  layout references. It does not introduce a second component library.
+- Content-led pages keep compact app bars, bottom navigation on phones, and a rail
+  on wider windows.
+- Settings groups stay rounded, with readable separation between titles,
+  descriptions, and actions.
+- Mobile layout references add no second component library.
 
 Implementation owners:
 

@@ -1,14 +1,7 @@
 package crow.evilo.feature.reader
 
-import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.core.ExperimentalTransitionApi
-import androidx.compose.animation.core.Transition
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.createChildTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Icon
@@ -43,28 +36,20 @@ internal fun mediaCoverPreviewRetained(current: Boolean, target: Boolean, runnin
 internal data class MediaCoverPreviewKey(val cover: MediaCoverKey, val headerMode: DetailHeaderMode)
 internal data class MediaCoverPreviewTarget(val item: MediaItem, val cover: MediaCoverKey,
     val headerMode: DetailHeaderMode, val decodedImage: coil3.Image?)
-internal data class MediaCoverPreviewContext(val visibility: AnimatedVisibilityScope, val retained: Boolean)
+internal data class MediaCoverPreviewContext(val open: Boolean, val retained: Boolean)
 internal val LocalMediaCoverPreview = compositionLocalOf<MediaCoverPreviewContext?> { null }
 
-/** Keep the detail endpoint composed while giving it the inverse of preview visibility. */
-@OptIn(ExperimentalTransitionApi::class)
+/**
+ * Crop and Fit present differently, so both endpoints register one key and let the overlay
+ * draw the interpolated bounds. Visibility stays caller-managed: the detail endpoint is still
+ * composed while the preview is open, which keeps the return bounds available.
+ */
 @Composable
-internal fun Transition<Boolean>.detailCoverVisibility(): AnimatedVisibilityScope {
-    val detail = createChildTransition(label = "detail-cover-preview") {
-        if (it) EnterExitState.PostExit else EnterExitState.Visible
-    }
-    return remember(detail) { object : AnimatedVisibilityScope { override val transition = detail } }
-}
-
-/** Crop and Fit are different presentations, so both draw at the interpolated bounds. */
-@Composable
-internal fun mediaCoverPreviewBounds(transitions: SharedTransitionScope, key: MediaCoverPreviewKey,
-    visibility: AnimatedVisibilityScope, shape: Shape, preview: Boolean): Modifier = with(transitions) {
-    Modifier.sharedBounds(rememberSharedContentState(key), visibility,
-        enter = fadeIn(EviloMotion.spatialSpec()), exit = fadeOut(EviloMotion.spatialSpec()),
+internal fun mediaCoverPreviewModifier(transitions: SharedTransitionScope, key: MediaCoverPreviewKey,
+    visible: Boolean, shape: Shape, zIndexInOverlay: Float): Modifier = with(transitions) {
+    Modifier.sharedElementWithCallerManagedVisibility(rememberSharedContentState(key), visible,
         boundsTransform = { _, _ -> EviloMotion.spatialSpec() },
-        resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-        clipInOverlayDuringTransition = OverlayClip(shape), zIndexInOverlay = if (preview) 3f else 2f)
+        clipInOverlayDuringTransition = OverlayClip(shape), zIndexInOverlay = zIndexInOverlay)
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -138,7 +123,7 @@ private fun DetailHeaderLabel(label: String, identity: Any, modifier: Modifier) 
 /** No export fetch occurs on entry. Every fetch and platform export requires a tap. */
 @Composable
 internal fun MediaCoverPreview(target: MediaCoverPreviewTarget, images: SessionImages, transitions: SharedTransitionScope,
-    visibility: AnimatedVisibilityScope, visible: Boolean, enabled: Boolean,
+    visible: Boolean, enabled: Boolean,
     onDismiss: () -> Unit, onPluginDetails: (() -> Unit)?) {
     val item = target.item
     var attempt by remember(item.id, images) { mutableStateOf(0) }
@@ -177,16 +162,15 @@ internal fun MediaCoverPreview(target: MediaCoverPreviewTarget, images: SessionI
             finally { pending = false }
         }
     }
-    val shared = mediaCoverPreviewBounds(transitions, MediaCoverPreviewKey(target.cover, target.headerMode),
-        visibility, RectangleShape, preview = true)
-    val progress by visibility.transition.animateFloat(transitionSpec = { EviloMotion.spatialSpec() },
-        label = "preview chrome and zoom") { if (it == EnterExitState.Visible) 1f else 0f }
+    val shared = mediaCoverPreviewModifier(transitions, MediaCoverPreviewKey(target.cover, target.headerMode),
+        visible, RectangleShape, zIndexInOverlay = 3f)
+    val progress by animateFloatAsState(if (visible) 1f else 0f, EviloMotion.spatialSpec(),
+        label = "preview chrome and zoom")
     val chrome = with(transitions) { Modifier.renderInSharedTransitionScopeOverlay(zIndexInOverlay = 4f) }
         .graphicsLayer { alpha = progress }
     Box(Modifier.fillMaxSize().eviloTransitionInput(enabled)) {
         Box(Modifier.matchParentSize().graphicsLayer { alpha = progress }.background(Color.Black))
-        val gesturesEnabled = enabled && visibility.transition.currentState == EnterExitState.Visible
-        ReaderImageGestures(target.cover, gesturesEnabled, Modifier.fillMaxSize()) { zoom ->
+        ReaderImageGestures(target.cover, enabled, Modifier.fillMaxSize()) { zoom ->
             Box(Modifier.fillMaxSize().then(shared).graphicsLayer { clip = true }) {
                 EviloAsyncImage(request, images.loader, item.title, Modifier.fillMaxSize().graphicsLayer {
                     val current = zoom.value

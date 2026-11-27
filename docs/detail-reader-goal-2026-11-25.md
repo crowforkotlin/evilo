@@ -45,7 +45,7 @@ already present at the start and were retained rather than reimplemented.
   the outline. Preserving leading is an app-side change, not a font-byte repair
   or a native TextView comparison. The actual selected downloadable revision and
   device pixels have not been inspected.
-- Local Cutmangax source renders provider-defined group names/IDs, not a fixed
+- The local source renders provider-defined group names/IDs, not a fixed
   Full color/Other/Translation whitelist. CopyManga's direct portable plugin
   retains group metadata. The legacy SDK `Chapter` model discards extensions,
   so legacy releases remain flat; the host does not infer groups from titles.

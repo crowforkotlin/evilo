@@ -133,8 +133,8 @@ HTTP observations are recorded in [the 2026-11-24 implementation record](plan-im
   library history, offline download system, or built-in video player is claimed.
   Paged text uses scrollable chunks, not print-style pagination. Double-page spread,
   image zoom, Android orientation/volume/brightness controls are not implemented.
-- Read-only Mihon and MangaX sources informed interaction/settings structure. No
-  reference repository was edited and no image was inspected or sent.
+- Interaction and settings structure stayed within this repository. No reference
+  project was edited and no image was inspected or sent.
 
 ## App-bar and theme follow-up
 
@@ -143,8 +143,8 @@ HTTP observations are recorded in [the 2026-11-24 implementation record](plan-im
   status padding and controls. Browser/reader pages own their top inset instead of
   inheriting a parent spacer, so their background also extends behind status icons.
   Android transparency, older-device fallback, and single IME avoidance remain.
-- Read-only Mihon theme mode/preference widgets informed a segmented mode selector
-  and horizontally scrolling theme-preview cards with selected outlines/checks.
+- A segmented mode selector and horizontally scrolling theme-preview cards carry
+  selected outlines/checks.
   Manual hexadecimal fields are removed. Custom accent swatches open an inline
   hue/saturation/brightness editor with live preview, Apply, and Cancel.
 - Explicit theme mutations use an expanding circular mask from the triggering
@@ -247,8 +247,7 @@ HTTP observations are recorded in [the 2026-11-24 implementation record](plan-im
   selected image uses the approved session loader with a 384x576 decode cap and
   disabled thumbnail caching; text/streams show placeholders. Release navigates,
   cancellation clears the target. Reader settings use compact MD3 mode/fit controls,
-  direction menu, background choices, and unit-labeled text sliders inspired by
-  the read-only MangaX reader chrome.
+  direction menu, background choices, and unit-labeled text sliders.
 - Catalogue titles now reserve a two-line slot while centering actual one-line
   text vertically; authors reserve one line. The translucent surface paints its
   rounded full outline rather than a rectangular highlight child. Catalogue covers

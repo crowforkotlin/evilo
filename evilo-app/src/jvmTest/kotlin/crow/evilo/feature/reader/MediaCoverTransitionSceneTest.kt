@@ -4,9 +4,7 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -119,11 +117,10 @@ class MediaCoverTransitionSceneTest {
                 sharedRunning = isTransitionActive
                 val transition = updateTransition(open, label = "test-preview")
                 val retained = mediaCoverPreviewRetained(transition.currentState, transition.targetState, transition.isRunning)
-                val detailVisibility = transition.detailCoverVisibility()
                 val header = updateTransition(DetailHeaderMode.FULL_WIDTH, label = "test-preview-header")
                 header.AnimatedContent { mode ->
                     CompositionLocalProvider(
-                        LocalMediaCoverPreview provides MediaCoverPreviewContext(detailVisibility, retained),
+                        LocalMediaCoverPreview provides MediaCoverPreviewContext(open, retained),
                         LocalMediaCoverHeader provides MediaCoverHeaderContext(mode, false, this),
                     ) {
                         Box(Modifier.size(400.dp, 300.dp)
@@ -131,12 +128,11 @@ class MediaCoverTransitionSceneTest {
                             .background(Color.Gray))
                     }
                 }
-                transition.AnimatedVisibility(visible = { it }, enter = EnterTransition.None, exit = ExitTransition.None) {
-                    val alpha by this.transition.animateFloat(transitionSpec = { EviloMotion.spatialSpec() },
-                        label = "test-preview-chrome") { if (it == androidx.compose.animation.EnterExitState.Visible) 1f else 0f }
-                    val shared = mediaCoverPreviewBounds(sharedScope, MediaCoverPreviewKey(cover, DetailHeaderMode.FULL_WIDTH),
-                        this, RectangleShape, preview = true)
-                    Box(Modifier.size(400.dp, 800.dp).then(shared).background(Color.Gray.copy(alpha = alpha)))
+                transition.AnimatedVisibility(visible = { it }, enter = fadeIn(EviloMotion.spatialSpec()),
+                    exit = fadeOut(EviloMotion.spatialSpec())) {
+                    val shared = mediaCoverPreviewModifier(sharedScope,
+                        MediaCoverPreviewKey(cover, DetailHeaderMode.FULL_WIDTH), open, RectangleShape, 3f)
+                    Box(Modifier.size(400.dp, 800.dp).then(shared).background(Color.Gray))
                 }
             }
         }

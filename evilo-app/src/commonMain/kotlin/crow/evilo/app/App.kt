@@ -57,6 +57,7 @@ import crow.evilo.ui.EviloSpacing
 import crow.evilo.ui.EviloTheme
 import crow.evilo.ui.EviloThemeRevealHost
 import crow.evilo.ui.EviloFullscreenOverlayHost
+import crow.evilo.ui.LocalEviloStatusBarDark
 import crow.evilo.ui.LocalEviloSearchHistory
 import crow.evilo.ui.LocalEviloDarkTheme
 import crow.evilo.ui.platformThemeApplied
@@ -133,8 +134,10 @@ fun App(debugDiagnostics: Boolean = platformDebugDiagnostics(), contentReady: Bo
         // Resolve the current route, not animated outgoing page effects, and restore app mode on leave.
         val barsDark = readerSystemBarsDark(readerThemeOwner,
             homeState.takeIf { contentReady }, readerBackground, LocalEviloDarkTheme.current)
-        platformThemeApplied(barsDark, statusBarDark = barsDark ||
-            crow.evilo.feature.reader.readerCoverStatusBar(readerThemeOwner, homeState.takeIf { contentReady }))
+        val statusBarDark = barsDark ||
+            crow.evilo.feature.reader.readerCoverStatusBar(readerThemeOwner, homeState.takeIf { contentReady })
+        platformThemeApplied(barsDark, statusBarDark = statusBarDark)
+        CompositionLocalProvider(LocalEviloStatusBarDark provides statusBarDark) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surfaceContainerLow,
                 MaterialTheme.colorScheme.background)))) {
@@ -158,6 +161,7 @@ fun App(debugDiagnostics: Boolean = platformDebugDiagnostics(), contentReady: Bo
                     })
                 }
             }
+        }
         }
     }
     }
