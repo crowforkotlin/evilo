@@ -20,9 +20,8 @@ launchers. Shared modules retain Android, JVM, iOS ARM64/simulator ARM64, JS, an
 Compose must not enter guest modules. Real providers belong in independent
 `evilo-plugin-<provider>` repositories.
 
-Dependency versions are declared once in `gradle/libs.versions.toml`. See the
-[README framework table](../README.md#frameworks-and-application-architecture)
-for the configured versions, including the requested Room3 alpha and Koin beta.
+Dependency versions, including the Room3 alpha and Koin beta versions, are
+specified in [the version catalog](../gradle/libs.versions.toml).
 
 ## Entry point and dependency lifetime
 
@@ -431,4 +430,4 @@ installation, rendering, and runtime persistence have not been verified for
 these changes. Test sources cover persistence failures, staged KV cancellation
 and serialization, pending-deletion retry, same-release records, and existing
 catalog/network/controller behavior; they have not been run. Manual commands and
-platform prerequisites are in [README.md](../README.md#manual-commands).
+platform prerequisites are in [the build guide](building.md#manual-commands).

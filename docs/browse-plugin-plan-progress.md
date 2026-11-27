@@ -153,8 +153,8 @@ Written tests, all unexecuted:
 ## Conditional work and remaining evidence
 
 1. Run core and app JVM tests only after explicit authorization. Test compilation
-   is also unobserved. Existing JDK/SDK/dependency/signing configuration prerequisites
-   in the README still apply; this work does not resolve or change those versions.
+   is also unobserved. The JDK, SDK, dependency, and signing prerequisites in
+   [the build guide](building.md#configuration) still apply.
 2. Platform builds and UI/Back/focus/accessibility checks need separate authorization
    and their platform prerequisites. A JVM unit-test result would not establish
    Android, browser, iOS, large-font rendering, or screen-reader behavior.
@@ -184,6 +184,6 @@ Manual commands, **not run**:
 ./gradlew :evilo-core:jvmTest :evilo-app:jvmTest
 ```
 
-Use the README's separate platform commands only when that exact build/run/device
-operation is requested. The implementation goal is not marked complete on the
-basis of file edits or written tests alone.
+Use the [platform commands](building.md#manual-commands) only when that exact
+build, run, or device operation is requested. The implementation goal is not
+marked complete on the basis of file edits or written tests alone.

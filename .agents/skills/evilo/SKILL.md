@@ -128,7 +128,7 @@ Preserve custom historical source-ID migration without discarding user data.
 
 ## Configuration and platform work
 
-Read [the configuration section](../../../README.md#configuration) for value
+Read [the configuration section](../../../docs/building.md#configuration) for value
 ownership. Reuse the version catalog in `evilo-build-logic`; do not duplicate dependency
 versions in module scripts. Keep `project.properties` compatible with both Java
 properties and Xcode configuration syntax.
@@ -158,6 +158,6 @@ tasks, skill validators, `git diff --check`, and validation hidden in scripts.
 Reading files and Git status/diffs remains allowed.
 
 Report implementation separately from validation. State "not run" when relevant,
-and select manual commands from [the README](../../../README.md#manual-commands)
+and select manual commands from [the build guide](../../../docs/building.md#manual-commands)
 with their platform prerequisites. Never claim a configured target was built or
 run based only on source inspection.

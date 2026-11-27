@@ -256,5 +256,5 @@ quotas, and eviction still apply.
 - [Design system](../../../../docs/design-system.md): shared MD3 colors/font/components, breakpoints, and interaction rules.
 - [Plugin architecture](../../../../docs/plugin-architecture.md): synchronous protocol, signed loading, permissions, and runtime limits.
 - [Catalog format](../../../../docs/plugin-catalog.md): independent hosting, compact fields/inheritance, releases, and source-scoped updates.
-- [Manual commands](../../../../README.md#manual-commands): platform prerequisites and commands to suggest, not automatic execution permission.
+- [Manual commands](../../../../docs/building.md#manual-commands): platform prerequisites and commands to suggest, not automatic execution permission.
 - [Browse/source/image progress](../../../../docs/browse-plugin-plan-progress.md): requirement ownership, test sources, and outstanding runtime/validation evidence.

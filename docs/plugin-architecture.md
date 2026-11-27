@@ -69,7 +69,7 @@ on `generatePluginSigningKeys`, create an authority, or read a private key.
 The separately invoked key-generation task is for official operators only, not
 an automatic app-build prerequisite. Preserve the official verification key
 across app releases; changing it invalidates legacy official signatures and may
-change storage identity. See [README configuration](../README.md#sdk-signing-and-storage).
+change storage identity. See [Plugin signing keys](plugin-key-setup.md).
 
 Official packages use the embedded public key. Third-party publishers sign with
 their own private key and declare `signing` (`algorithm: Ed25519`, `keyId`, raw

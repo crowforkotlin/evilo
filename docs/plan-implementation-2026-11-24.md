@@ -135,13 +135,13 @@ All seven phases have source changes and regression sources recorded in the phas
 
 ## Later explicit operations
 
-Choose only an operation the user requests; each target requires separate execution authorization and prerequisites from README:
+Choose only an operation the user requests; each target requires separate execution authorization. See [the build guide](building.md#manual-commands) for prerequisites:
 
 - SDK: `./gradlew :jvmTest` in `evilo-library`.
 - Host: `./gradlew :evilo-core:jvmTest`.
 - App: `./gradlew :evilo-app:jvmTest`.
 - Android: after SDK metadata is publicly available, `./gradlew :evilo-android:assembleDebug --refresh-dependencies` reruns the user's failing target and clears cached missing-dependency results. This command has not been run here. The supplied failure was dependency resolution for SDK 2.0.1; its configuration-cache serialization error depended on that unresolved runtime classpath and is not evidence of a separate cache defect. Configuration cache remains enabled.
-- Device, browser and iOS platform acceptance: see `PLAN.md` and README. The existing official public key is required; do not generate signing authority or publish SDK/providers as an automatic validation prerequisite.
+- Device, browser and iOS platform acceptance: see [the build guide](building.md#manual-commands). The existing official public key is required; do not generate signing authority or publish SDK/providers as an automatic validation prerequisite.
 
 ## Authorized Gitee font observations
 

@@ -151,4 +151,5 @@ commits, or pushes unless requested. Tests, builds, packaging, formatters,
 validators, servers, device commands, installation, and screenshots need a specific
 request. APK build/install authorization covers that APK and installation only,
 not desktop/web/iOS builds, unit tests, app launch, or screenshots. Select manual
-commands from README and report observed results separately from source changes.
+commands from [the build guide](../../../../docs/building.md#manual-commands)
+and report observed results separately from source changes.
