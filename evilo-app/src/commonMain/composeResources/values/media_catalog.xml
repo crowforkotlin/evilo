@@ -15,9 +15,9 @@
     <string name="media_catalog_done">Done</string>
     <string name="media_catalog_no_local_matches">No loaded works match these local filters</string>
     <string name="media_catalog_no_local_matches_description">Change the author or keyword, or reset filters; unloaded works are not searched</string>
-    <string name="media_catalog_source_page">Source page %1$d</string>
     <string name="media_catalog_page_pending">Source page —</string>
-    <string name="media_catalog_page_hint">Double-tap to go to the top, then double-tap to return to your saved catalog position</string>
+    <string name="media_catalog_position_label">Position</string>
+    <string name="media_catalog_page_hint">Double-tap the current position to go to the top, then double-tap again to return to your saved catalog position</string>
     <string name="media_catalog_top">Go to top</string>
     <string name="media_catalog_restore_position">Return to saved position</string>
     <string name="media_catalog_full_title">Full title</string>

@@ -112,7 +112,7 @@ internal fun FontSettingsSection() {
                     Text(state.catalogDownloadFailure?.let { fontDownloadDiagnostic(it) }
                         ?: stringResource(Res.string.fonts_update_refresh_failed, error),
                         color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { store.dispatch(FontSettingsIntent.Refresh) }, enabled = active && !state.refreshing) {
+                    TextButton(onClick = { store.dispatch(FontSettingsIntent.Refresh) }, enabled = !state.refreshing) {
                         Text(stringResource(Res.string.app_retry))
                     }
                 }
@@ -122,7 +122,7 @@ internal fun FontSettingsSection() {
             SettingsDetailGroup {
                 Column(Modifier.padding(EviloSpacing.Large), verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
                     Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { store.dispatch(FontSettingsIntent.Refresh) }, enabled = active && !state.refreshing) {
+                    TextButton(onClick = { store.dispatch(FontSettingsIntent.Refresh) }, enabled = !state.refreshing) {
                         Text(stringResource(Res.string.app_retry))
                     }
                 }
@@ -153,7 +153,7 @@ internal fun FontSettingsSection() {
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (updating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            FontActionButton(action, state, font.id, active, store::dispatch)
+                            FontActionButton(action, state, font.id, store::dispatch)
                         }
                         if (text.author.isNotEmpty()) Text(text.author, style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -164,10 +164,10 @@ internal fun FontSettingsSection() {
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (action == FontRowAction.CANCEL) {
                             LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
-                            // Frequent progress updates replace only glyphs, not the whole status line.
-                            Text(stringResource(Res.string.font_progress, (state.progress * 100).toInt().coerceIn(0, 100)),
-                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                maxLines = 1)
+                            // Only the digits that changed transition; the label never does.
+                            crow.evilo.ui.EviloChangingText(
+                                stringResource(Res.string.font_progress, (state.progress * 100).toInt().coerceIn(0, 100)),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
                         }
                         state.errors[font.id]?.let { error ->
                             Text(state.downloadFailures[font.id]?.let { fontDownloadDiagnostic(it) } ?: error,
@@ -177,7 +177,7 @@ internal fun FontSettingsSection() {
                         if (updating && ready && action != FontRowAction.APPLIED && action != FontRowAction.APPLYING) {
                             val selected = state.selectedId == font.id && FontCatalog.sameRevision(state.selectedFont, preview)
                             TextButton(onClick = { store.dispatch(FontSettingsIntent.Apply(font.id)) },
-                                enabled = active && state.initialized && !selected && state.applyingId == null) {
+                                enabled = state.initialized && !selected && state.applyingId == null) {
                                 Text(stringResource(if (selected) Res.string.font_applied else Res.string.font_apply))
                             }
                         }
@@ -190,7 +190,8 @@ internal fun FontSettingsSection() {
 }
 
 @Composable
-private fun FontActionButton(action: FontRowAction, state: FontSettingsState, id: String, active: Boolean,
+// Page activity never changes button colors; an outgoing page's input is blocked at its root.
+private fun FontActionButton(action: FontRowAction, state: FontSettingsState, id: String,
     dispatch: (FontSettingsIntent) -> Unit) {
     if (action == FontRowAction.NONE) return
     val label = stringResource(when (action) {
@@ -203,7 +204,7 @@ private fun FontActionButton(action: FontRowAction, state: FontSettingsState, id
         FontRowAction.APPLIED -> Res.string.font_applied
         FontRowAction.NONE -> return
     })
-    val canDownload = active && state.initialized && state.downloadingId == null
+    val canDownload = state.initialized && state.downloadingId == null
     when (action) {
         FontRowAction.DOWNLOAD, FontRowAction.DOWNLOAD_UPDATE, FontRowAction.RETRY_DOWNLOAD -> Button(
             onClick = { dispatch(FontSettingsIntent.Download(id)) }, enabled = canDownload,
@@ -214,10 +215,10 @@ private fun FontActionButton(action: FontRowAction, state: FontSettingsState, id
                 }
             }
         FontRowAction.CANCEL -> OutlinedButton(onClick = { dispatch(FontSettingsIntent.CancelDownload(id)) },
-            enabled = active, shape = MaterialTheme.shapes.medium) { Text(label) }
+            shape = MaterialTheme.shapes.medium) { Text(label) }
         FontRowAction.APPLY, FontRowAction.APPLYING, FontRowAction.APPLIED -> OutlinedButton(
             onClick = { dispatch(FontSettingsIntent.Apply(id)) },
-            enabled = active && state.initialized && state.applyingId == null && action == FontRowAction.APPLY,
+            enabled = state.initialized && state.applyingId == null && action == FontRowAction.APPLY,
             shape = MaterialTheme.shapes.medium) { Text(label) }
         FontRowAction.NONE -> Unit
     }

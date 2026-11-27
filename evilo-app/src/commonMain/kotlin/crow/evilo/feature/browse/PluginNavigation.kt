@@ -118,7 +118,6 @@ internal fun CompactHomeNavigation(
                 NavigationBarItem(
                     selected = destination == tab,
                     onClick = { if (pageActive && destination != tab) onDestination(tab) },
-                    enabled = pageActive,
                     icon = { EviloAnimatedIcon(destinationIcon(tab), null) },
                     label = { EviloAnimatedText(destinationLabel(tab), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     colors = NavigationBarItemDefaults.colors(
@@ -176,7 +175,6 @@ internal fun ExpandedHomeNavigation(
             NavigationRailItem(
                 selected = destination == tab,
                 onClick = { if (pageActive && destination != tab) onDestination(tab) },
-                enabled = pageActive,
                 icon = { EviloAnimatedIcon(destinationIcon(tab), null) },
                 label = { EviloAnimatedText(destinationLabel(tab), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 colors = NavigationRailItemDefaults.colors(

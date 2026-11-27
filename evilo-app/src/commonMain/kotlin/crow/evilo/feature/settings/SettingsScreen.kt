@@ -83,14 +83,15 @@ internal fun SettingsScreen(state: PluginHomeState, section: SettingsSection, ho
             verticalArrangement = Arrangement.spacedBy(EviloSpacing.Large)) {
             when (section) {
                 SettingsSection.BROWSE -> {
-                    item(key = "browse.display") { EviloSettingsGroup(stringResource(Res.string.settings_display_group)) {
+                    // A heading above a single row, or one repeating the toolbar title, is redundant.
+                    item(key = "browse.display") { SettingsDetailGroup {
                         SettingsSearchAnchor("browse.merge") {
                             SettingSwitch(EviloIcons.Browse, stringResource(Res.string.settings_merge_duplicates),
                                 stringResource(Res.string.settings_merge_duplicates_description), state.catalog.mergeDuplicatePlugins,
                                 state.canMutate) { pageDispatch(PluginHomeIntent.MergeDuplicatePlugins(it)) }
                         }
                     } }
-                    item(key = "browse.content") { EviloSettingsGroup(stringResource(Res.string.settings_content_group)) {
+                    item(key = "browse.content") { SettingsDetailGroup {
                         SettingsSearchAnchor("browse.nsfw") {
                             SettingSwitch(EviloIcons.Shield, stringResource(Res.string.more_show_nsfw), stringResource(Res.string.more_nsfw_description),
                                 state.catalog.showNsfw, state.canMutate) { pageDispatch(PluginHomeIntent.ShowNsfw(it)) }
@@ -98,13 +99,13 @@ internal fun SettingsScreen(state: PluginHomeState, section: SettingsSection, ho
                     } }
                 }
                 SettingsSection.PLUGINS -> {
-                    item(key = "plugins.manage") { EviloSettingsGroup(stringResource(Res.string.settings_plugins)) {
+                    item(key = "plugins.manage") { SettingsDetailGroup {
                         SettingsSearchAnchor("plugins.sources") {
                             SettingLink(EviloIcons.Link, stringResource(Res.string.home_manage_sources),
                                 stringResource(Res.string.settings_experience_sources_summary)) { pageDispatch(PluginHomeIntent.ShowSources) }
                         }
                     } }
-                    item(key = "plugins.updates") { EviloSettingsGroup(stringResource(Res.string.source_check_updates)) {
+                    item(key = "plugins.updates") { SettingsDetailGroup {
                         SettingsSearchAnchor("plugins.updates") {
                             SettingLink(EviloIcons.Refresh, stringResource(Res.string.settings_experience_updates_action), stringResource(Res.string.settings_experience_updates_summary),
                                 enabled = !state.catalog.refreshing && state.catalog.subscriptions.any { it.enabled }) { pageDispatch(PluginHomeIntent.Refresh) }
@@ -152,7 +153,7 @@ private fun SettingsHome(dispatch: (PluginHomeIntent) -> Unit) {
         LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize(), contentPadding = PaddingValues(padding),
             horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Large), verticalArrangement = Arrangement.spacedBy(EviloSpacing.Large)) {
             settingsHomeSections.forEach { section -> item(key = section.name) {
-                Surface(onClick = { if (active) dispatch(PluginHomeIntent.ShowSettings(section)) }, enabled = active,
+                Surface(onClick = { if (active) dispatch(PluginHomeIntent.ShowSettings(section)) },
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surface, border = BorderStroke(EviloLayout.BorderWidth, MaterialTheme.colorScheme.outlineVariant)) {
                     EviloSettingContent(sectionIcon(section), settingsSectionTitle(section), sectionDescription(section),
@@ -168,7 +169,7 @@ private fun SettingsHome(dispatch: (PluginHomeIntent) -> Unit) {
 @Composable
 internal fun SettingLink(icon: ImageVector, title: String, description: String, enabled: Boolean = true,
     modifier: Modifier = Modifier, descriptionMaxLines: Int = 1, onClick: () -> Unit) {
-    Surface(onClick = onClick, enabled = enabled && LocalEviloPageActive.current, modifier = modifier, color = Color.Transparent) {
+    Surface(onClick = onClick, enabled = enabled, modifier = modifier, color = Color.Transparent) {
         EviloSettingContent(icon, title, description, descriptionMaxLines = descriptionMaxLines) {
             Icon(EviloIcons.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -177,9 +178,9 @@ internal fun SettingLink(icon: ImageVector, title: String, description: String, 
 
 @Composable
 private fun SettingSwitch(icon: ImageVector, title: String, description: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    val inputEnabled = enabled && LocalEviloPageActive.current
-    Surface(Modifier.toggleable(checked, enabled = inputEnabled, role = Role.Switch, onValueChange = onChange), color = Color.Transparent) {
-        EviloSettingContent(icon, title, description) { Switch(checked, onCheckedChange = null, enabled = inputEnabled) }
+    // The page transition blocks an outgoing page's input; its switch keeps its enabled colors.
+    Surface(Modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange), color = Color.Transparent) {
+        EviloSettingContent(icon, title, description) { Switch(checked, onCheckedChange = null, enabled = enabled) }
     }
 }
 
@@ -199,7 +200,7 @@ internal fun SettingsDetailGroup(content: @Composable ColumnScope.() -> Unit) {
 internal fun AppSafetyScreen() {
     LazyColumn(Modifier.fillMaxSize(), state = rememberSettingsListState(settingsLazyKeys(SettingsSection.SECURITY)),
         contentPadding = PaddingValues(EviloLayout.PagePadding), verticalArrangement = Arrangement.spacedBy(EviloSpacing.Large)) {
-        item(key = "security") { EviloSettingsGroup(settingsSectionTitle(SettingsSection.SECURITY)) {
+        item(key = "security") { SettingsDetailGroup {
             SettingsSearchAnchor("security.signatures") { EviloSettingContent(EviloIcons.Shield,
                 stringResource(Res.string.settings_experience_signature_title), stringResource(Res.string.settings_experience_signature_summary)) }
             SettingsDivider()
@@ -220,7 +221,7 @@ internal fun AppAboutScreen(host: HostDescriptor, dispatch: (PluginHomeIntent) -
     }
     LazyColumn(Modifier.fillMaxSize(), state = rememberSettingsListState(settingsLazyKeys(SettingsSection.ABOUT)),
         contentPadding = PaddingValues(EviloLayout.PagePadding), verticalArrangement = Arrangement.spacedBy(EviloSpacing.Large)) {
-        item(key = "about") { EviloSettingsGroup(stringResource(Res.string.settings_experience_about)) {
+        item(key = "about") { SettingsDetailGroup {
             SettingsSearchAnchor("about.version") { EviloSettingContent(EviloIcons.Info, stringResource(Res.string.app_name),
                 stringResource(Res.string.settings_experience_app_version, host.appVersion)) }
             SettingsDivider()

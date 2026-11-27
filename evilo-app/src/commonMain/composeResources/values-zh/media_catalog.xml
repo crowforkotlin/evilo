@@ -15,9 +15,9 @@
     <string name="media_catalog_done">完成</string>
     <string name="media_catalog_no_local_matches">没有已载入作品符合本地筛选</string>
     <string name="media_catalog_no_local_matches_description">修改作者或关键词，或重置筛选；不搜索尚未载入的作品</string>
-    <string name="media_catalog_source_page">来源第 %1$d 页</string>
     <string name="media_catalog_page_pending">来源页 —</string>
-    <string name="media_catalog_page_hint">双击页数回到顶部，再次双击返回此目录中保存的位置</string>
+    <string name="media_catalog_position_label">位置</string>
+    <string name="media_catalog_page_hint">双击当前位置回到顶部，再次双击返回此目录中保存的位置</string>
     <string name="media_catalog_top">回到顶部</string>
     <string name="media_catalog_restore_position">返回保存的位置</string>
     <string name="media_catalog_full_title">完整标题</string>

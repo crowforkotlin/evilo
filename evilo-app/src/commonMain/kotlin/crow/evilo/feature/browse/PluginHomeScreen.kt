@@ -249,7 +249,7 @@ private fun PluginHomeScreen(state: PluginHomeState, images: EviloImages, host: 
                     if (page !is HomePage.PluginBrowser) {
                         // Paint first, then inset the controls. Transparent Android bars now
                         // reveal this same surface, not an unrelated padded parent background.
-                        Surface(color = MaterialTheme.colorScheme.surface,
+                        Surface(color = crow.evilo.ui.eviloAppBarColor(MaterialTheme.colorScheme),
                             shadowElevation = EviloElevation.AppBar) {
                             Box(Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets)) {
                                 HomeAppBar(state, pageDispatch)
@@ -385,7 +385,7 @@ private fun homePageKey(state: PluginHomeState): String = if (state.page == null
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeAppBar(state: PluginHomeState, dispatch: (PluginHomeIntent) -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surface) {
+    Surface(color = crow.evilo.ui.eviloAppBarColor(MaterialTheme.colorScheme)) {
     TopAppBar(title = {
             Column {
                 crow.evilo.ui.EviloAnimatedText(pageTitle(state), style = MaterialTheme.typography.titleLarge,
@@ -438,8 +438,8 @@ private fun HomeAppBar(state: PluginHomeState, dispatch: (PluginHomeIntent) -> U
                 }
                 else -> Unit
             }
-        }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface,
-            scrolledContainerColor = MaterialTheme.colorScheme.surface),
+        }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent,
+            scrolledContainerColor = Color.Transparent),
         windowInsets = WindowInsets(0, 0, 0, 0))
     }
 }

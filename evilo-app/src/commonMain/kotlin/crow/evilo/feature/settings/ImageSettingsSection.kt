@@ -25,7 +25,9 @@ internal fun ImageSettingsSection() {
     val readerState by reader.state.collectAsState()
     val usage by images.cacheUsage.collectAsState()
     val active = LocalEviloPageActive.current
-    val enabled = active && state.initialized && !state.saving && !state.storageError
+    // Neither a short save nor an outgoing page repaints controls as disabled: the stores
+    // drop intents while saving and the page transition blocks an inactive page's input.
+    val enabled = state.initialized && !state.storageError
     LaunchedEffect(images, active) { if (active) images.refreshCacheUsage() }
     Column(verticalArrangement = Arrangement.spacedBy(EviloSpacing.Medium)) {
         if (state.storageError || readerState.storageError) SettingsDetailGroup {
@@ -52,7 +54,7 @@ internal fun ImageSettingsSection() {
                 ImageChoiceRow(stringResource(Res.string.images_default_fit)) {
                     ReaderFit.entries.forEach { fit -> FilterChip(selected = readerState.settings.fit == fit,
                         onClick = { reader.dispatch(ReaderSettingsIntent.Fit(fit)) },
-                        enabled = active && readerState.initialized && !readerState.saving && !readerState.storageError,
+                        enabled = readerState.initialized && !readerState.storageError,
                         label = { Text(stringResource(if (fit == ReaderFit.PAGE) Res.string.images_fit_page else Res.string.images_fit_width)) }) }
                 }
             }
@@ -86,7 +88,7 @@ internal fun ImageSettingsSection() {
                         EviloAnimatedText(stringResource(Res.string.images_cache_usage, imageCacheSizeLabel(usage)),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    OutlinedButton(onClick = images::clearMemoryCache, enabled = active, shape = MaterialTheme.shapes.medium) {
+                    OutlinedButton(onClick = images::clearMemoryCache, shape = MaterialTheme.shapes.medium) {
                         Text(stringResource(Res.string.images_clear_cache))
                     }
                 }

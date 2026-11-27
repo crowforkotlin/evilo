@@ -1,6 +1,5 @@
 package crow.evilo.feature.reader
 
-import androidx.compose.foundation.background
 import androidx.compose.material3.TextButton
 
 import androidx.compose.animation.AnimatedVisibility
@@ -139,6 +138,8 @@ internal fun MediaCatalog(state: MediaBrowserState, images: SessionImages, histo
     var jumpJob by remember { mutableStateOf<Job?>(null) }
     val density = LocalDensity.current
     var controlsHeight by remember { mutableStateOf(EviloLayout.MinimumTouchTarget + EviloSpacing.Small) }
+    val controlsBottomInset = EviloSpacing.Medium
+    val controlsBottomSpace = controlsHeight + controlsBottomInset
     LaunchedEffect(active) { if (!active) jumpJob?.cancel() }
     val colors = MaterialTheme.colorScheme
     val resetFilters: () -> Unit = { if (active) {
@@ -228,7 +229,7 @@ internal fun MediaCatalog(state: MediaBrowserState, images: SessionImages, histo
             }
         }) {
         Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().then(if (searchOpen) Modifier.background(colors.surfaceContainer) else Modifier)) {
+        Column(Modifier.fillMaxSize()) {
             PluginAccessNotice(state, configuration, onAccess = { if (active) filterOpen = true },
                 modifier = Modifier.padding(horizontal = pagePadding, vertical = EviloSpacing.Small))
             if (state.items.isNotEmpty() && state.itemsIdentity != state.listRequest?.identity) Text(
@@ -275,7 +276,7 @@ internal fun MediaCatalog(state: MediaBrowserState, images: SessionImages, histo
                     LazyVerticalGrid(columns = GridCells.Fixed(columns),
                         state = gridState, modifier = Modifier.fillMaxSize().then(contentEntrance).eviloVerticalEdgeFade(),
                         contentPadding = PaddingValues(start = pagePadding, end = pagePadding, top = pagePadding,
-                            bottom = controlsHeight + EviloSpacing.Small * 2 + EviloSpacing.Large),
+                            bottom = controlsBottomSpace + EviloSpacing.Large),
                         horizontalArrangement = Arrangement.spacedBy(EviloLayout.CatalogGridGap),
                         verticalArrangement = Arrangement.spacedBy(EviloLayout.CatalogGridGap)) {
                         if (visibleItems.isEmpty()) item(key = "local-no-matches", span = { GridItemSpan(maxLineSpan) }) {
@@ -312,14 +313,14 @@ internal fun MediaCatalog(state: MediaBrowserState, images: SessionImages, histo
                     MediaCatalogScrollbar(gridState, visibleItems.size, columns,
                         contentIdentity = listOf(state.itemsIdentity, sortName, author, keyword, localValues, displaySettings),
                         modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
-                            .padding(top = EviloSpacing.Small, bottom = controlsHeight + EviloSpacing.Small * 2)
+                            .padding(top = EviloSpacing.Small, bottom = controlsBottomSpace)
                             .width(16.dp))
                 }
             }
         }
         val showControls = visibleItems.isNotEmpty() && controlsVisible
         AnimatedVisibility(showControls, Modifier.align(Alignment.BottomCenter)
-            .padding(horizontal = pagePadding, vertical = EviloSpacing.Small)
+            .padding(start = pagePadding, end = pagePadding, bottom = controlsBottomInset)
             .eviloTransitionInput(active && showControls),
             enter = fadeIn(EviloMotion.componentSpec()), exit = fadeOut(EviloMotion.exitSpec())) {
             MediaCatalogFloatingControls(currentPosition, visibleItems.size, providerFiltered, savedIndex >= 0, jump,

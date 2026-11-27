@@ -124,6 +124,7 @@ internal fun EviloSearchField(
     searchContentDescription: String? = null,
     closeContentDescription: String? = null,
     focusRequester: FocusRequester? = null,
+    transparentContainer: Boolean = false,
 ) {
     val existingTransfer = LocalEviloSearchTransfer.current
     if (existingTransfer == null) {
@@ -132,7 +133,7 @@ internal fun EviloSearchField(
                 historyScope = historyScope, showHistory = showHistory, textFieldModifier = textFieldModifier,
                 onClose = onClose, searchIconActionable = searchIconActionable,
                 searchContentDescription = searchContentDescription, closeContentDescription = closeContentDescription,
-                focusRequester = focusRequester)
+                focusRequester = focusRequester, transparentContainer = transparentContainer)
         }
         return
     }
@@ -198,8 +199,13 @@ internal fun EviloSearchField(
         disabledIndicatorColor = Color.Transparent)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
         Surface(Modifier.fillMaxWidth(), shape = CircleShape,
-            color = if (inputEnabled) container else colors.surfaceContainerLow,
-            border = BorderStroke(EviloLayout.BorderWidth, outline), shadowElevation = EviloElevation.AppBar) {
+            color = when {
+                transparentContainer -> Color.Transparent
+                inputEnabled -> container
+                else -> colors.surfaceContainerLow
+            },
+            border = BorderStroke(EviloLayout.BorderWidth, outline),
+            shadowElevation = if (transparentContainer) EviloElevation.Flat else EviloElevation.AppBar) {
             CompositionLocalProvider(LocalTextSelectionColors provides TextSelectionColors(
                 handleColor = colors.primary, backgroundColor = colors.primary.copy(alpha = 0.2f))) {
                 BasicTextField(
@@ -523,7 +529,8 @@ internal fun EviloSettingContent(
 @Composable
 internal fun EviloSettingSwitch(title: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier) {
-    val inputEnabled = enabled && LocalEviloPageActive.current
+    // Outgoing pages block input at their root; do not repaint the switch as disabled.
+    val inputEnabled = enabled
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Medium)) {
         EviloAnimatedText(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)

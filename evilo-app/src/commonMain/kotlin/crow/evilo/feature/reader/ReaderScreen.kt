@@ -241,6 +241,7 @@ internal fun ReaderScreen(state: MediaBrowserState, session: MediaSourceSession,
                 if (delta == 0) false else { turnPage(delta); true }
             }
         }, contentAlignment = Alignment.Center) {
+            val landscape = maxWidth > maxHeight
             val readerWidth = minOf(maxWidth, EviloLayout.ReaderMaxWidth)
             val tap: () -> Unit = { if (active) chrome = !chrome }
             val horizontal = readerUsesHorizontalAxis(settings)
@@ -358,7 +359,7 @@ internal fun ReaderScreen(state: MediaBrowserState, session: MediaSourceSession,
                         EviloBarTransition(!imeVisible, alignment = Alignment.Bottom) {
                             ReaderControls(state, position, unitCount, images, readerReverseLayout(settings),
                                 active && chrome && !imeVisible, goTo, onChapter,
-                                showPreview = !novel && imageSettings.settings.showPreview, novel = novel,
+                                showPreview = !landscape && !novel && imageSettings.settings.showPreview, novel = novel,
                                 attemptFor = { attempts[it] ?: 0 },
                                 onReload = { attempts[it] = (attempts[it] ?: 0) + 1 })
                         }
@@ -385,7 +386,7 @@ internal fun ReaderScreen(state: MediaBrowserState, session: MediaSourceSession,
 @Composable
 private fun ReaderToolbar(title: String, chapter: String, visible: Boolean, onBack: () -> Unit, onClose: () -> Unit,
     onSettings: () -> Unit, onChapters: () -> Unit, insets: WindowInsets) {
-    Surface(color = MaterialTheme.colorScheme.surface,
+    Surface(color = crow.evilo.ui.eviloAppBarColor(MaterialTheme.colorScheme),
         shadowElevation = if (visible) crow.evilo.ui.EviloElevation.AppBar else crow.evilo.ui.EviloElevation.Flat) {
         Column(Modifier.fillMaxWidth().windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))) {
         EviloBarTransition(visible) {
@@ -400,8 +401,8 @@ private fun ReaderToolbar(title: String, chapter: String, visible: Boolean, onBa
                 IconButton(onClick = onChapters) { Icon(EviloIcons.Book, stringResource(Res.string.plan_chapter_picker)) }
                 IconButton(onClick = onSettings) { Icon(EviloIcons.Settings, stringResource(Res.string.reader_settings)) }
                 IconButton(onClick = onClose) { Icon(EviloIcons.Close, stringResource(Res.string.source_disconnect)) }
-            }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface,
-                scrolledContainerColor = MaterialTheme.colorScheme.surface),
+            }, colors = TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent),
             windowInsets = WindowInsets(0, 0, 0, 0))
         }
         }

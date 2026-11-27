@@ -24,6 +24,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 
 internal data class ReaderZoomState(val scale: Float = 1f, val offset: Offset = Offset.Zero) {
     fun transformed(zoom: Float, pan: Offset, focal: Offset, size: IntSize): ReaderZoomState {
@@ -44,12 +45,30 @@ internal data class ReaderZoomState(val scale: Float = 1f, val offset: Offset = 
 internal fun ReaderImageGestureSurface(identity: Any, enabled: Boolean, modifier: Modifier = Modifier,
     onTap: () -> Unit, onLongPress: () -> Unit, onZoomed: (Boolean) -> Unit = {},
     content: @Composable BoxScope.() -> Unit) {
-    var state by remember(identity) { mutableStateOf(ReaderZoomState()) }
+    ReaderImageGestures(identity, enabled, modifier, onTap, onLongPress, onZoomed, resetWhenDisabled = true) { zoom ->
+        Box(Modifier.graphicsLayer {
+            val current = zoom.value
+            scaleX = current.scale; scaleY = current.scale
+            translationX = current.offset.x; translationY = current.offset.y
+        }, content = content)
+    }
+}
+
+/** Lets a preview use the current zoom as the starting point of its return animation. */
+@Composable
+internal fun ReaderImageGestures(identity: Any, enabled: Boolean, modifier: Modifier = Modifier,
+    onTap: () -> Unit = {}, onLongPress: () -> Unit = {}, onZoomed: (Boolean) -> Unit = {},
+    resetWhenDisabled: Boolean = false, content: @Composable BoxScope.(State<ReaderZoomState>) -> Unit) {
+    val zoomState = remember(identity) { mutableStateOf(ReaderZoomState()) }
+    var state by zoomState
     var size by remember { mutableStateOf(IntSize.Zero) }
     val latestTap by rememberUpdatedState(onTap)
     val latestLongPress by rememberUpdatedState(onLongPress)
     val latestZoomed by rememberUpdatedState(onZoomed)
-    LaunchedEffect(identity, enabled) { if (!enabled) state = ReaderZoomState(); latestZoomed(state.scale > 1f) }
+    LaunchedEffect(identity, enabled) {
+        if (!enabled && resetWhenDisabled) state = ReaderZoomState()
+        latestZoomed(state.scale > 1f)
+    }
     DisposableEffect(identity) { onDispose { latestZoomed(false) } }
     Box(modifier.clipToBounds().onSizeChanged { size = it }
         .pointerInput(identity, enabled) {
@@ -81,9 +100,6 @@ internal fun ReaderImageGestureSurface(identity: Any, enabled: Boolean, modifier
                     latestZoomed(state.scale > 1f)
                 })
         }) {
-        Box(Modifier.graphicsLayer {
-            scaleX = state.scale; scaleY = state.scale
-            translationX = state.offset.x; translationY = state.offset.y
-        }, content = content)
+        content(zoomState)
     }
 }

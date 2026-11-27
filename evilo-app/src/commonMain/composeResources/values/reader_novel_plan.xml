@@ -54,11 +54,9 @@
     <string name="reader_resume_failed">Reading position could not be saved.</string>
     <string name="reader_resume_missing_chapter">The saved chapter is no longer available. Choose a chapter to continue.</string>
     <string name="plan_chapter_picker">Chapters</string>
-    <string name="reader_chapter_group_all">All chapters</string>
     <string name="reader_chapter_group_ungrouped">Ungrouped</string>
     <string name="reader_chapter_number">Chapter %1$s</string>
     <string name="reader_current_chapter">Current chapter</string>
-    <string name="reader_first_page">First page of chapter</string>
     <string name="reader_last_page">Last page of chapter</string>
     <string name="reader_resume_action">Resume reading</string>
 </resources>

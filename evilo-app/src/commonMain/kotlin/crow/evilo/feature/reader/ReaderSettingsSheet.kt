@@ -109,7 +109,7 @@ internal fun ReaderSettingsSheet(
                         }
                     }
                 }
-                val enabled = state.initialized && !state.saving && !state.storageError && active
+                val enabled = state.initialized && !state.storageError
                 val settings = state.settings
                 ReaderSettingsGroup(Res.string.reader_group_reading, EviloIcons.Book) {
                     ReaderSegmentedChoices(

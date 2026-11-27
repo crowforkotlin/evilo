@@ -1,61 +1,70 @@
 package crow.evilo.feature.reader
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import crow.evilo.app.resources.Res
-import crow.evilo.app.resources.reader_chapter_group_all
 import crow.evilo.app.resources.reader_chapter_group_ungrouped
-import crow.evilo.ui.EviloIcons
 import crow.evilo.ui.EviloLayout
 import crow.evilo.ui.EviloSpacing
 import org.jetbrains.compose.resources.stringResource
 
-/** Shared by work details and the reader picker; an absent metadata group keeps legacy lists flat. */
+/**
+ * The group a list shows: the caller's choice while it still exists, otherwise the plugin's
+ * first group. A single group is not a choice; null keeps that list flat.
+ */
+internal fun effectiveChapterGroup(groups: List<ChapterGroup>, selected: ChapterGroupId?): ChapterGroupId? =
+    if (groups.size < 2) null else selected?.takeIf { id -> groups.any { it.id == id } } ?: groups.first().id
+
+/**
+ * Shared by work details and the reader picker. Choices and their labels come from the plugin
+ * in its order; the host adds no "All" entry, and one group or none shows no selector.
+ */
 @Composable
 internal fun ChapterGroupSelector(
     groups: List<ChapterGroup>,
     selectedGroup: ChapterGroupId?,
-    onSelect: (ChapterGroupId?) -> Unit,
+    onSelect: (ChapterGroupId) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    horizontalPadding: Dp = EviloSpacing.Large,
 ) {
-    if (groups.isEmpty()) return
-    val effectiveGroup = selectedGroup?.takeIf { selected -> groups.any { it.id == selected } }
+    val effectiveGroup = effectiveChapterGroup(groups, selectedGroup) ?: return
+    val colors = MaterialTheme.colorScheme
     LazyRow(
         modifier = modifier.fillMaxWidth().selectableGroup(),
-        contentPadding = PaddingValues(horizontal = EviloSpacing.Large),
+        contentPadding = PaddingValues(horizontal = horizontalPadding),
         horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small),
     ) {
-        item(key = "all") {
-            FilterChip(
-                selected = effectiveGroup == null,
-                onClick = { onSelect(null) },
-                label = { Text(stringResource(Res.string.reader_chapter_group_all)) },
-                leadingIcon = if (effectiveGroup == null) { { Icon(EviloIcons.Check, null) } } else null,
-                enabled = enabled,
-                modifier = Modifier.heightIn(min = EviloLayout.MinimumTouchTarget),
-            )
-        }
         // Length-prefix the namespace: different namespace/value pairs cannot alias a lazy key.
         items(groups, key = { "${it.id.namespace.length}:${it.id.namespace}${it.id.value}" }) { group ->
-            FilterChip(
-                selected = group.id == effectiveGroup,
-                onClick = { onSelect(group.id) },
-                label = { Text(group.name ?: stringResource(Res.string.reader_chapter_group_ungrouped)) },
-                leadingIcon = if (group.id == effectiveGroup) { { Icon(EviloIcons.Check, null) } } else null,
-                enabled = enabled,
-                modifier = Modifier.heightIn(min = EviloLayout.MinimumTouchTarget),
-            )
+            val selected = group.id == effectiveGroup
+            Box(Modifier.clip(CircleShape)
+                .background(if (selected) colors.primaryContainer else colors.surfaceContainerHigh)
+                .border(EviloLayout.BorderWidth, if (selected) colors.primary else colors.outlineVariant, CircleShape)
+                .selectable(selected, enabled = enabled, role = Role.Tab) { onSelect(group.id) }
+                .padding(horizontal = EviloSpacing.Medium, vertical = 6.dp)) {
+                Text("${group.name ?: stringResource(Res.string.reader_chapter_group_ungrouped)} · ${group.chapterCount}",
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                    color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant)
+            }
         }
     }
 }

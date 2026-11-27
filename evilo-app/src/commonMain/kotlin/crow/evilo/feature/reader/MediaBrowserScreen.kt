@@ -2,6 +2,8 @@ package crow.evilo.feature.reader
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.updateTransition
@@ -14,8 +16,10 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -35,7 +39,6 @@ import crow.evilo.ui.rememberEviloBackAction
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -81,6 +84,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -138,8 +142,11 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
     val catalogDisplay by catalogDisplayStore.state.collectAsState()
     var catalogSettingsOpen by rememberSaveable(installationKey) { mutableStateOf(false) }
     var settingsOpen by remember(session) { mutableStateOf(false) }
-    var previewItem by remember(session) { mutableStateOf<MediaItem?>(null) }
-    var previewOpen by remember(session) { mutableStateOf(false) }
+    var previewTarget by remember(session, kind) { mutableStateOf<MediaCoverPreviewTarget?>(null) }
+    var previewOpen by remember(session, kind) { mutableStateOf(false) }
+    val previewTransition = updateTransition(previewOpen, label = "cover-preview")
+    val previewRetained = mediaCoverPreviewRetained(previewTransition.currentState, previewTransition.targetState, previewTransition.isRunning)
+    val detailPreviewVisibility = previewTransition.detailCoverVisibility()
     val coverStatusBar = remember(session) { MutableStateFlow(false) }
     val imeVisible = eviloImeVisible()
     val controller = if (browserSession != null) {
@@ -177,9 +184,10 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val pageActive = LocalEviloPageActive.current && !crow.evilo.ui.LocalEviloThemeReveal.current.running
-    val headerMode = catalogDisplay.preferences.effective(installationKey).detailHeaderMode
+    val preferredHeaderMode = catalogDisplay.preferences.effective(installationKey).detailHeaderMode
+    val headerMode = previewTarget?.headerMode?.takeIf { previewRetained } ?: preferredHeaderMode
     androidx.compose.runtime.SideEffect {
-        coverStatusBar.value = pageActive && connected && (previewOpen ||
+        coverStatusBar.value = pageActive && connected && (previewRetained ||
             state.page == MediaBrowserPage.DETAILS && headerMode == DetailHeaderMode.FULL_WIDTH)
     }
     if (accessOpen && pageActive && connected && session != null && controller != null) PluginFilterSheet(
@@ -221,19 +229,19 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
         controller?.dispatch(MediaBrowserIntent.Back)
     }
     val pageBack = rememberEviloBackAction(backTransition, state, session to currentMediaKey,
-        enabled = pageActive && nestedBack && !showLoadDiagnostics && !settingsOpen && !catalogSettingsOpen && !accessOpen && !previewOpen,
+        enabled = pageActive && nestedBack && !showLoadDiagnostics && !settingsOpen && !catalogSettingsOpen && !accessOpen && !previewRetained,
         canHandle = nestedStillCurrent, onBack = performBack)
     // Close belongs only to the parent page transition. Do not enqueue a second
     // media handle waiting for a media key that closing the home route cannot change.
     val close: () -> Unit = {
         if (pageActive && parentBackOwner?.canHandle(installationKey) != false &&
-            !settingsOpen && !catalogSettingsOpen && !accessOpen && !previewOpen) {
+            !settingsOpen && !catalogSettingsOpen && !accessOpen && !previewRetained) {
             releaseSearchFocus()
             (parentBackOwner?.close ?: onClose)()
         }
     }
     val back: () -> Unit = {
-        if (previewOpen) previewOpen = false
+        if (previewRetained) previewOpen = false
         else if (accessOpen) accessOpen = false
         else if (settingsOpen) settingsOpen = false
         else if (catalogSettingsOpen) catalogSettingsOpen = false
@@ -268,7 +276,7 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
     val latestOnClose by rememberUpdatedState(onClose)
     if (!androidx.compose.ui.platform.LocalInspectionMode.current) {
         androidx.compose.ui.backhandler.PredictiveBackHandler(
-            enabled = pageActive && !nestedBack && !showLoadDiagnostics && !settingsOpen && !catalogSettingsOpen && !accessOpen && !previewOpen,
+            enabled = pageActive && !nestedBack && !showLoadDiagnostics && !settingsOpen && !catalogSettingsOpen && !accessOpen && !previewRetained,
             onBack = remember {
                 { progress ->
                     val startedKey = latestBrowserKey
@@ -291,7 +299,7 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
                 }
             })
     }
-    EviloPredictiveBackHandler(pageActive && nestedBack && !showLoadDiagnostics && !settingsOpen && !catalogSettingsOpen && !accessOpen && !previewOpen,
+    EviloPredictiveBackHandler(pageActive && nestedBack && !showLoadDiagnostics && !settingsOpen && !catalogSettingsOpen && !accessOpen && !previewRetained,
         backTransition, state, navigationKey = session to currentMediaKey, onBack = performBack,
         canHandle = nestedStillCurrent)
     LaunchedEffect(controller, state.page, pageActive) {
@@ -330,17 +338,11 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
     key(session, kind) {
     SharedTransitionLayout(Modifier.fillMaxSize()) {
     val coverTransitions = this
-    val previewTransition = updateTransition(previewOpen, label = "cover-preview")
-    // currentState retains the outgoing endpoint on the first dismissal frame,
-    // before the transition coroutine has started reporting isRunning.
-    val previewRetained = mediaCoverPreviewRetained(previewTransition.currentState, previewTransition.targetState, previewTransition.isRunning)
     Box(Modifier.fillMaxSize()) {
     EviloPageTransition(state, contentKey = ::mediaPageKey, depth = { it.page.navigationDepth() },
         label = "media-page", backState = backTransition) { displayed ->
     val state = displayed
-    val displayedActive = LocalEviloPageActive.current && pageActive && !previewOpen
-    val fullWidthDetails = connected && displayed.page == MediaBrowserPage.DETAILS &&
-        headerMode == DetailHeaderMode.FULL_WIDTH
+    val displayedActive = LocalEviloPageActive.current && pageActive && !previewRetained
     var displayedReaderSettings by remember(mediaPageKey(displayed)) { mutableStateOf(readerSettings.forWork(readerWorkKey(installationKey, displayed))) }
     if (displayedActive) androidx.compose.runtime.SideEffect {
         displayedReaderSettings = readerSettings.forWork(readerWorkKey(installationKey, displayed))
@@ -353,8 +355,7 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
             displayed.page else displayed.listOrigin)
     CompositionLocalProvider(LocalEviloPageActive provides displayedActive,
         LocalMediaCoverTransitionContext provides coverContext,
-        LocalMediaCoverPreview provides MediaCoverPreviewContext(previewOpen,
-            previewRetained, installationKey, displayed.listOrigin)) {
+        LocalMediaCoverPreview provides MediaCoverPreviewContext(detailPreviewVisibility, previewRetained)) {
     val reading = readerHasPage(displayed, connected)
     ReaderPageSurface(if (reading) displayedReaderSettings.background else ReaderBackground.THEME) {
     BoxWithConstraints(Modifier.fillMaxSize().eviloTransitionInput(displayedActive)
@@ -364,7 +365,7 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
         Column(Modifier.fillMaxSize()) {
             if ((displayed.page != MediaBrowserPage.READER && displayed.page != MediaBrowserPage.DETAILS) || !connected) {
             Surface(shadowElevation = crow.evilo.ui.EviloElevation.AppBar,
-                color = MaterialTheme.colorScheme.surface) {
+                color = crow.evilo.ui.eviloAppBarColor(MaterialTheme.colorScheme)) {
             Column(Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets)) {
             TopAppBar(
                 title = {
@@ -398,8 +399,8 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
                     if (displayed.page != MediaBrowserPage.CATALOG && displayed.page != MediaBrowserPage.SEARCH) IconButton(onClick = close) { Icon(EviloIcons.Close,
                         stringResource(if (connecting) Res.string.home_cancel else Res.string.source_disconnect)) }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent,
+                    scrolledContainerColor = Color.Transparent),
                 windowInsets = WindowInsets(0, 0, 0, 0),
             )
             }
@@ -415,7 +416,8 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
                 }
             } else if (images != null && controller != null) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                    Box((if (reading || fullWidthDetails) Modifier else Modifier.widthIn(max = EviloLayout.ContentMaxWidth)).fillMaxSize()) {
+                    Box((if (reading || displayed.page == MediaBrowserPage.DETAILS) Modifier
+                        else Modifier.widthIn(max = EviloLayout.ContentMaxWidth)).fillMaxSize()) {
                         savedPages.SaveableStateProvider(mediaPageKey(displayed)) {
                             val retry: () -> Unit = { if (displayedActive) controller.dispatch(MediaBrowserIntent.Retry) }
                             when (displayed.page) {
@@ -449,11 +451,10 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
                                     coverTransitions = coverTransitions, shareCovers = true,
                                     configuration = (browserSession ?: session).pluginConfiguration, onAccess = { if (displayedActive) accessOpen = true },
                                     resume = experience.positions.firstOrNull { it.work == readerWorkKey(installationKey, displayed) },
-                                    headerMode = catalogDisplay.preferences.effective(installationKey).detailHeaderMode,
-                                    sourceName = pluginName.ifBlank { session.source.descriptor.name },
+                                    headerMode = headerMode, sourceName = pluginName.ifBlank { session.source.descriptor.name },
                                     onBack = back, onSettings = { if (displayedActive) catalogSettingsOpen = true },
-                                    onCover = { item -> if (displayedActive && !item.coverUrl.isNullOrBlank() && !backTransition.ordinaryTransitionRunning && !coverTransitions.isTransitionActive) {
-                                        previewItem = item; previewOpen = true
+                                    onCover = { target -> if (displayedActive && !backTransition.ordinaryTransitionRunning && !coverTransitions.isTransitionActive) {
+                                        previewTarget = target; previewOpen = true
                                     } })
                                 MediaBrowserPage.READER -> ReaderScreen(displayed, browserSession ?: session, images,
                                     displayedReaderSettings,
@@ -472,20 +473,19 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
     }
     }
     }
-    previewTransition.AnimatedVisibility(visible = { it }, enter = fadeIn(EviloMotion.spatialSpec()),
-        exit = fadeOut(EviloMotion.spatialSpec())) {
-        val item = previewItem
-        if (item != null && images != null) CompositionLocalProvider(LocalEviloPageActive provides (pageActive && previewOpen)) {
-            MediaCoverPreview(item, images, coverTransitions, installationKey, state.listOrigin,
+    previewTransition.AnimatedVisibility(visible = { it }, enter = EnterTransition.None, exit = ExitTransition.None) {
+        val target = previewTarget
+        if (target != null && images != null) CompositionLocalProvider(LocalEviloPageActive provides (pageActive && previewOpen)) {
+            MediaCoverPreview(target, images, coverTransitions, this,
                 visible = previewOpen, enabled = pageActive && previewOpen,
                 onDismiss = { previewOpen = false }, onPluginDetails = onPluginDetails)
         }
     }
     androidx.compose.runtime.SideEffect {
-        if (!previewRetained && !coverTransitions.isTransitionActive) previewItem = null
+        if (!previewRetained && !coverTransitions.isTransitionActive) previewTarget = null
     }
     if (!androidx.compose.ui.platform.LocalInspectionMode.current) {
-        androidx.compose.ui.backhandler.PredictiveBackHandler(enabled = pageActive && previewOpen) { progress ->
+        androidx.compose.ui.backhandler.PredictiveBackHandler(enabled = pageActive && previewRetained) { progress ->
             progress.collect { }
             previewOpen = false
         }
@@ -615,7 +615,7 @@ private fun MediaDetails(state: MediaBrowserState, images: SessionImages, onChap
     configuration: crow.evilo.plugin.api.PluginConfiguration, onAccess: () -> Unit,
     resume: ReaderReadingProgress? = null, headerMode: DetailHeaderMode = DetailHeaderMode.FULL_WIDTH,
     sourceName: String = "", onBack: () -> Unit = {}, onSettings: () -> Unit = {},
-    onCover: (MediaItem) -> Unit = {}) {
+    onCover: (MediaCoverPreviewTarget) -> Unit = {}) {
     val item = state.selectedItem ?: return
     val active = LocalEviloPageActive.current
     val colors = MaterialTheme.colorScheme
@@ -632,13 +632,23 @@ private fun MediaDetails(state: MediaBrowserState, images: SessionImages, onChap
     val listState = rememberLazyListState()
     val chapterProjection = remember(state.chapters) { chapterGroups(state.chapters) }
     var selectedGroup by remember(item.id) { mutableStateOf<ChapterGroupId?>(null) }
-    LaunchedEffect(chapterProjection) {
-        if (selectedGroup != null && chapterProjection.groups.none { it.id == selectedGroup }) selectedGroup = null
-    }
-    val chapters = chapterProjection.entriesFor(selectedGroup)
+    val effectiveGroup = effectiveChapterGroup(chapterProjection.groups, selectedGroup)
+    val chapters = chapterProjection.entriesFor(effectiveGroup)
+    val headerKey = Triple(item.id, state.listOrigin, LocalMediaCoverTransitionContext.current?.sourceKey)
+    // The toolbar, cover and text use the same mode transition and retain both endpoints.
+    val headerTransition = updateTransition(headerMode, label = "detail-header-layout")
+    val headerRetained = headerTransition.currentState != headerTransition.targetState || headerTransition.isRunning
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-    crow.evilo.ui.EviloBarTransition(headerMode == DetailHeaderMode.COMPACT) {
-        DetailCompactToolbar(item.title, onBack, onSettings, active)
+    headerTransition.AnimatedVisibility(visible = { it == DetailHeaderMode.COMPACT },
+        enter = expandVertically(EviloMotion.spatialSpec(), expandFrom = Alignment.Top, clip = false),
+        exit = shrinkVertically(EviloMotion.spatialSpec(), shrinkTowards = Alignment.Top, clip = false)) {
+        val toolbarActive = active && headerMode == DetailHeaderMode.COMPACT
+        DetailCompactToolbar(item.title, onBack, onSettings, toolbarActive,
+            modifier = Modifier.eviloTransitionInput(toolbarActive),
+            surfaceModifier = Modifier.animateEnterExit(fadeIn(EviloMotion.spatialSpec()), fadeOut(EviloMotion.spatialSpec())),
+            backModifier = detailHeaderSharedBounds(coverTransitions, headerKey, DetailHeaderPart.BACK, this),
+            settingsModifier = detailHeaderSharedBounds(coverTransitions, headerKey, DetailHeaderPart.SETTINGS, this))
     }
     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(Modifier.fillMaxSize().eviloVerticalEdgeFade(top = listState.canScrollBackward,
@@ -646,27 +656,37 @@ private fun MediaDetails(state: MediaBrowserState, images: SessionImages, onChap
             contentPadding = PaddingValues(bottom = pagePadding),
             verticalArrangement = Arrangement.spacedBy(EviloSpacing.Large)) {
             item(key = "work-header") {
-                val headerTransition = updateTransition(headerMode, label = "detail-header-layout")
-                val headerRetained = headerTransition.currentState != headerTransition.targetState || headerTransition.isRunning
                 headerTransition.AnimatedContent(transitionSpec = {
                     (fadeIn(EviloMotion.spatialSpec()) togetherWith
-                        (fadeOut(EviloMotion.spatialSpec()) + androidx.compose.animation.ExitTransition.KeepUntilTransitionsFinished))
+                        (fadeOut(EviloMotion.spatialSpec()) + ExitTransition.KeepUntilTransitionsFinished))
                         .using(SizeTransform(clip = false) { _, _ -> EviloMotion.spatialSpec() })
                 }) { mode ->
-                    // Keep the page visibility scope stable. Rebinding it to a
-                    // header scope destroys its bounds state during a layout swap.
+                    val showHeader = active && mode == headerTransition.targetState && !headerRetained
+                    // Keep the route's own visibility scope for catalogue transitions.
                     CompositionLocalProvider(LocalMediaCoverHeader provides MediaCoverHeaderContext(
-                        mode, headerTransition.targetState, headerRetained)) {
-                        MediaDetailHeader(item, images, coverTransitions, shareCovers, onPluginDetails,
-                            mode, sourceName, pagePadding, onCover = { onCover(item) })
+                        mode, headerRetained, this), LocalEviloPageActive provides showHeader) {
+                        val contentWidth = if (mode == DetailHeaderMode.COMPACT)
+                            Modifier.widthIn(max = EviloLayout.ContentMaxWidth) else Modifier
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                            Box(contentWidth.fillMaxWidth()) {
+                                MediaDetailHeader(item, images, coverTransitions, shareCovers, onPluginDetails,
+                                    mode, headerKey, sourceName, pagePadding, onCover = { if (showHeader) onCover(it) })
+                            }
+                        }
                     }
                 }
             }
+            // Metadata that arrives with the details response fades in and moves its neighbors,
+            // instead of replacing the layout in one frame.
             if (capsules.isNotEmpty() || chapterCount != null) item(key = "work-metadata") {
-                MediaDetailMetadataCapsules(capsules, chapterCount, Modifier.padding(horizontal = pagePadding))
+                MediaDetailMetadataCapsules(capsules, chapterCount, Modifier.padding(horizontal = pagePadding)
+                    .animateItem(fadeInSpec = EviloMotion.componentSpec(), placementSpec = EviloMotion.spatialSpec(),
+                        fadeOutSpec = EviloMotion.exitSpec()))
             }
             if (tags.isNotEmpty()) item(key = "tags") {
-                androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = pagePadding),
+                androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = pagePadding)
+                    .animateItem(fadeInSpec = EviloMotion.componentSpec(), placementSpec = EviloMotion.spatialSpec(),
+                        fadeOutSpec = EviloMotion.exitSpec()),
                     horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small),
                     verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
                     tags.forEach { tag ->
@@ -680,14 +700,21 @@ private fun MediaDetails(state: MediaBrowserState, images: SessionImages, onChap
                 }
             }
             item.description?.takeIf(String::isNotBlank)?.let { description -> item(key = "description") {
-                Box(Modifier.padding(horizontal = pagePadding)) { ExpandableMediaDescription(description, item.id.toString()) }
+                Box(Modifier.padding(horizontal = pagePadding).animateItem(fadeInSpec = EviloMotion.componentSpec(),
+                    placementSpec = EviloMotion.spatialSpec(), fadeOutSpec = EviloMotion.exitSpec())) {
+                    ExpandableMediaDescription(description, item.id.toString())
+                }
             } }
             if (state.access.isNotEmpty()) item(key = "access") {
-                Box(Modifier.padding(horizontal = pagePadding)) { PluginAccessNotice(state, configuration, onAccess) }
+                Box(Modifier.padding(horizontal = pagePadding).animateItem(fadeInSpec = EviloMotion.componentSpec(),
+                    placementSpec = EviloMotion.spatialSpec(), fadeOutSpec = EviloMotion.exitSpec())) {
+                    PluginAccessNotice(state, configuration, onAccess)
+                }
             }
             if (resume != null && state.detailsLoaded && !state.busy) item(key = "resume") {
                 val chapterIndex = readerResumeChapter(state.chapters.map { it.id }, resume)
-                Box(Modifier.padding(horizontal = pagePadding)) {
+                Box(Modifier.padding(horizontal = pagePadding).animateItem(fadeInSpec = EviloMotion.componentSpec(),
+                    placementSpec = EviloMotion.spatialSpec(), fadeOutSpec = EviloMotion.exitSpec())) {
                     if (chapterIndex != null) OutlinedButton(onClick = { onChapter(chapterIndex) }, enabled = active) {
                         Icon(EviloIcons.Book, null)
                         Text(stringResource(Res.string.reader_resume_action))
@@ -695,9 +722,12 @@ private fun MediaDetails(state: MediaBrowserState, images: SessionImages, onChap
                         color = colors.onSurfaceVariant)
                 }
             }
-            if (chapterProjection.groups.isNotEmpty()) item(key = "chapter-groups") {
-                ChapterGroupSelector(chapterProjection.groups, selectedGroup, { selectedGroup = it },
-                    Modifier.padding(horizontal = pagePadding), enabled = active && !state.busy)
+            // Edge-to-edge row: its own content padding aligns the first choice with the page.
+            if (chapterProjection.groups.size > 1) item(key = "chapter-groups") {
+                ChapterGroupSelector(chapterProjection.groups, effectiveGroup, { selectedGroup = it },
+                    Modifier.animateItem(fadeInSpec = EviloMotion.componentSpec(), placementSpec = EviloMotion.spatialSpec(),
+                        fadeOutSpec = EviloMotion.exitSpec()),
+                    enabled = active && !state.busy, horizontalPadding = pagePadding)
             }
             if (state.chapters.isEmpty()) item(key = "chapter-status") {
                 MediaLoadStateTransition(state, hasContent = false, label = "chapter-load-state",
@@ -723,7 +753,7 @@ private fun MediaDetails(state: MediaBrowserState, images: SessionImages, onChap
                             Text((index + 1).toString().padStart(2, '0'),
                                 Modifier.padding(horizontal = EviloSpacing.Small, vertical = EviloSpacing.ExtraSmall), style = MaterialTheme.typography.labelMedium)
                         }
-                        EviloEllipsisText(if (selectedGroup == null) chapter.title else entry.displayTitle,
+                        EviloEllipsisText(if (effectiveGroup == null) chapter.title else entry.displayTitle,
                             Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2,
                             identity = item.id to chapter.id, enabled = active, onClick = { onChapter(entry.sourceIndex) })
                         Icon(EviloIcons.ChevronRight, null, tint = colors.onSurfaceVariant)
@@ -731,49 +761,97 @@ private fun MediaDetails(state: MediaBrowserState, images: SessionImages, onChap
                 }
             }
         }
-        if (headerMode == DetailHeaderMode.FULL_WIDTH) {
-            DetailCoverToolbar(onBack, onSettings, active)
-        }
     }
+    }
+        headerTransition.AnimatedVisibility(visible = { it == DetailHeaderMode.FULL_WIDTH },
+            modifier = Modifier.align(Alignment.TopCenter), enter = EnterTransition.None, exit = ExitTransition.None) {
+            val toolbarActive = active && headerMode == DetailHeaderMode.FULL_WIDTH
+            DetailCoverToolbar(onBack, onSettings, toolbarActive,
+                modifier = Modifier.eviloTransitionInput(toolbarActive),
+                scrimModifier = mediaCoverChrome(coverTransitions, this),
+                backModifier = detailHeaderSharedBounds(coverTransitions, headerKey, DetailHeaderPart.BACK, this)
+                    .then(mediaCoverChrome(coverTransitions, fadeWithHeader = false)),
+                settingsModifier = detailHeaderSharedBounds(coverTransitions, headerKey, DetailHeaderPart.SETTINGS, this)
+                    .then(mediaCoverChrome(coverTransitions, fadeWithHeader = false)))
+        }
     }
 }
 
 @Composable
 private fun MediaDetailHeader(item: MediaItem, images: SessionImages, coverTransitions: SharedTransitionScope,
-    shareCovers: Boolean, onPluginDetails: (() -> Unit)?, mode: DetailHeaderMode, sourceName: String, pagePadding: Dp,
-    onCover: () -> Unit) {
-    val active = LocalEviloPageActive.current
+    shareCovers: Boolean, onPluginDetails: (() -> Unit)?, mode: DetailHeaderMode, headerKey: Any,
+    sourceName: String, pagePadding: Dp, onCover: (MediaCoverPreviewTarget) -> Unit) {
+    val header = LocalMediaCoverHeader.current
+    val active = LocalEviloPageActive.current && header?.retained != true
     val authors = item.authors.map(String::trim).filter(String::isNotEmpty).distinct().joinToString(", ")
+    val title = detailHeaderSharedBounds(coverTransitions, headerKey, DetailHeaderPart.TITLE, header?.visibility)
+    val authorLabel = detailHeaderSharedBounds(coverTransitions, headerKey, DetailHeaderPart.AUTHORS, header?.visibility)
+    val sourceLabel = detailHeaderSharedBounds(coverTransitions, headerKey, DetailHeaderPart.SOURCE, header?.visibility)
     if (mode == DetailHeaderMode.FULL_WIDTH) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                // A full-width cover must not grow to a portrait image's natural height on tablets.
-                val heroHeight = (maxWidth * 0.75f).coerceIn(224.dp, 360.dp)
-                Box(Modifier.fillMaxWidth().height(heroHeight)) {
-                    MediaCover(item, images, coverTransitions, shareCovers, Modifier.fillMaxSize(), onPluginDetails,
-                        shape = RectangleShape, onClick = onCover)
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                        0f to Color.Transparent, 0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.88f))))
+            // Bound a portrait cover's height on tablets without subcomposing the artwork
+            // inside another BoxWithConstraints during the shared lookahead pass.
+            Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
+                val height = (constraints.maxWidth * 0.75f).toInt().coerceIn(224.dp.roundToPx(), 360.dp.roundToPx())
+                val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+                layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+            }) {
+                MediaCover(item, images, coverTransitions, shareCovers, Modifier.fillMaxSize(), onPluginDetails,
+                    shape = RectangleShape, onPreview = onCover)
+                Box(Modifier.matchParentSize().then(mediaCoverChrome(coverTransitions)).background(Brush.verticalGradient(
+                    0f to Color.Transparent, 0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.88f))))
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(pagePadding)) {
                     EviloEllipsisText(text = item.title,
-                        modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(pagePadding),
+                        modifier = title.then(mediaCoverChrome(coverTransitions, fadeWithHeader = false)),
                         color = Color.White, style = MaterialTheme.typography.titleLarge,
                         maxLines = 2, identity = item.id, enabled = active)
                 }
             }
-            DetailAuthorSourceLabels(item, authors, sourceName, Modifier.padding(horizontal = pagePadding))
+            DetailAuthorSourceLabels(item, authors, sourceName, Modifier.padding(horizontal = pagePadding), authorLabel, sourceLabel)
         }
     } else {
         Row(Modifier.fillMaxWidth().padding(start = pagePadding, end = pagePadding, top = pagePadding),
             horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Large), verticalAlignment = Alignment.CenterVertically) {
             MediaCover(item, images, coverTransitions, shareCovers,
-                Modifier.width(EviloLayout.DetailCoverWidth).aspectRatio(2f / 3f), onPluginDetails, onClick = onCover)
+                Modifier.width(EviloLayout.DetailCoverWidth).aspectRatio(2f / 3f), onPluginDetails, onPreview = onCover)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
-                EviloEllipsisText(text = item.title, style = MaterialTheme.typography.titleLarge,
+                EviloEllipsisText(text = item.title, modifier = title, style = MaterialTheme.typography.titleLarge,
                     maxLines = 2, identity = item.id, enabled = active)
-                DetailAuthorSourceLabels(item, authors, sourceName)
+                DetailAuthorSourceLabels(item, authors, sourceName, authorModifier = authorLabel, sourceModifier = sourceLabel)
             }
         }
     }
+}
+
+/**
+ * Scrims, titles and controls painted over a shared cover. During a page transition the cover
+ * is drawn in the shared overlay above its page, so this chrome joins the overlay and fades
+ * with the page instead of appearing in one frame when the cover returns to the page.
+ */
+@Composable
+private fun mediaCoverChrome(transitions: SharedTransitionScope,
+    headerVisibility: AnimatedVisibilityScope? = LocalMediaCoverHeader.current?.visibility,
+    fadeWithHeader: Boolean = true): Modifier {
+    val page = LocalMediaCoverTransitionContext.current?.visibility
+    val header = headerVisibility?.transition
+    val preview = LocalMediaCoverPreview.current
+    val overlay = with(transitions) {
+        // During preview, detail chrome stays above the detail cover but below the Fit image.
+        Modifier.renderInSharedTransitionScopeOverlay(zIndexInOverlay = if (preview?.retained == true) 2.5f else 1.5f,
+            renderInOverlay = {
+                isTransitionActive && (preview?.retained == true ||
+                    page?.transition?.let { it.currentState != it.targetState } == true ||
+                    fadeWithHeader && header?.let { it.currentState != it.targetState } == true)
+            })
+    }
+    val enter = fadeIn(EviloMotion.spatialSpec())
+    val exit = fadeOut(EviloMotion.spatialSpec())
+    val pageFade = if (page != null) with(page) { Modifier.animateEnterExit(enter, exit) } else Modifier
+    val headerFade = if (fadeWithHeader && headerVisibility != null) with(headerVisibility) {
+        Modifier.animateEnterExit(enter, exit)
+    } else Modifier
+    val previewFade = if (preview != null) with(preview.visibility) { Modifier.animateEnterExit(enter, exit) } else Modifier
+    return overlay.then(pageFade).then(headerFade).then(previewFade)
 }
 
 @Composable
@@ -804,9 +882,23 @@ internal data class MediaCoverTransitionContext(val visibility: AnimatedVisibili
     val sourceKey: String, val origin: MediaBrowserPage)
 internal val LocalMediaCoverTransitionContext = compositionLocalOf<MediaCoverTransitionContext?> { null }
 
-internal data class MediaCoverHeaderContext(val mode: DetailHeaderMode, val target: DetailHeaderMode, val retained: Boolean)
-internal data class MediaCoverHeaderKey(val cover: MediaCoverKey)
+internal data class MediaCoverHeaderContext(val mode: DetailHeaderMode, val retained: Boolean,
+    val visibility: AnimatedVisibilityScope)
 internal val LocalMediaCoverHeader = compositionLocalOf<MediaCoverHeaderContext?> { null }
+
+internal enum class DetailHeaderPart { TITLE, AUTHORS, SOURCE, BACK, SETTINGS }
+internal data class MediaCoverHeaderKey(val cover: MediaCoverKey)
+private data class DetailHeaderKey(val work: Any, val part: DetailHeaderPart)
+
+@Composable
+private fun detailHeaderSharedBounds(transitions: SharedTransitionScope, work: Any, part: DetailHeaderPart,
+    visibility: AnimatedVisibilityScope?): Modifier = if (visibility != null) with(transitions) {
+    Modifier.sharedBounds(rememberSharedContentState(DetailHeaderKey(work, part)), visibility,
+        enter = fadeIn(EviloMotion.spatialSpec()), exit = fadeOut(EviloMotion.spatialSpec()),
+        boundsTransform = { _, _ -> EviloMotion.spatialSpec() },
+        resizeMode = if (part == DetailHeaderPart.TITLE) SharedTransitionScope.ResizeMode.RemeasureToBounds
+            else SharedTransitionScope.ResizeMode.scaleToBounds(), zIndexInOverlay = 2f)
+} else Modifier
 
 /** Never share between sessions, source copies, list origins, works or changed artwork. */
 internal data class MediaCoverKey(val scope: Any, val mediaId: Any, val url: String,
@@ -818,15 +910,21 @@ internal fun mediaCoverKey(item: MediaItem, scope: Any, sourceKey: String, origi
 @Composable
 internal fun MediaCover(item: MediaItem, images: SessionImages, transitions: SharedTransitionScope,
     enabled: Boolean, modifier: Modifier, onPluginDetails: (() -> Unit)?,
-    shape: androidx.compose.ui.graphics.Shape = MaterialTheme.shapes.medium, onClick: (() -> Unit)? = null) {
+    shape: androidx.compose.ui.graphics.Shape = MaterialTheme.shapes.medium, onPreview: ((MediaCoverPreviewTarget) -> Unit)? = null) {
     val context = LocalMediaCoverTransitionContext.current
+    val header = LocalMediaCoverHeader.current
     val coverKey = context?.let { mediaCoverKey(item, images, it.sourceKey, it.origin) }
-    val shared = mediaCoverSharedModifier(coverKey, transitions, enabled, shape, previewEligible = onClick != null)
-    // Sizing belongs outside shared bounds; only the image owns the rounded clip.
+    var decoded by remember(coverKey) { mutableStateOf<coil3.Image?>(null) }
+    val previewEligible = onPreview != null && header != null && coverKey != null
+    val shared = mediaCoverSharedModifier(coverKey, transitions, enabled, shape, previewEligible)
+    // Size the endpoint first; the image then draws inside the animated bounds.
     MediaImage(item.coverUrl, emptyMap(), images, item.title,
         modifier.then(shared).clip(shape)
-            .then(if (onClick != null) Modifier.clickable(enabled = LocalEviloPageActive.current, onClick = onClick) else Modifier),
-        onPluginDetails = onPluginDetails)
+            .then(if (onPreview != null && header != null && coverKey != null) Modifier.clickable(
+                enabled = LocalEviloPageActive.current && !header.retained) {
+                onPreview(MediaCoverPreviewTarget(item, coverKey, header.mode, decoded))
+            } else Modifier),
+        onPluginDetails = onPluginDetails, onDecodedImage = if (previewEligible) ({ decoded = it }) else null)
 }
 
 /** Page, header-layout and preview transitions keep separate, stable registrations. */
@@ -835,17 +933,8 @@ internal fun mediaCoverSharedModifier(coverKey: MediaCoverKey?, transitions: Sha
     enabled: Boolean, shape: androidx.compose.ui.graphics.Shape, previewEligible: Boolean): Modifier {
     val visibility = LocalMediaCoverTransitionContext.current?.visibility
     val preview = LocalMediaCoverPreview.current
-    val previewState = rememberUpdatedState(preview)
     val header = LocalMediaCoverHeader.current
     val sharingEnabled = rememberUpdatedState(enabled && preview?.retained != true && header?.retained != true)
-    val headerEnabled = rememberUpdatedState(enabled && header?.retained == true && preview?.retained != true)
-    val headerConfig = remember {
-        object : SharedTransitionScope.SharedContentConfig {
-            override val SharedTransitionScope.SharedContentState.isEnabled: Boolean
-                get() = headerEnabled.value
-            override val shouldKeepEnabledForOngoingAnimation: Boolean get() = false
-        }
-    }
     val config = remember {
         object : SharedTransitionScope.SharedContentConfig {
             override val SharedTransitionScope.SharedContentState.isEnabled: Boolean
@@ -853,27 +942,18 @@ internal fun mediaCoverSharedModifier(coverKey: MediaCoverKey?, transitions: Sha
             override val shouldKeepEnabledForOngoingAnimation: Boolean get() = false
         }
     }
-    val previewConfig = remember {
-        object : SharedTransitionScope.SharedContentConfig {
-            override val SharedTransitionScope.SharedContentState.isEnabled: Boolean
-                get() = previewState.value?.retained == true
-        }
-    }
     val headerShared = with(transitions) {
-        if (header != null && coverKey != null) Modifier.sharedElementWithCallerManagedVisibility(
-            rememberSharedContentState(MediaCoverHeaderKey(coverKey), headerConfig),
-            visible = header.mode == header.target,
+        if (header != null && coverKey != null) Modifier.sharedBounds(
+            rememberSharedContentState(MediaCoverHeaderKey(coverKey)), header.visibility,
+            enter = fadeIn(EviloMotion.spatialSpec()), exit = fadeOut(EviloMotion.spatialSpec()),
             boundsTransform = { _, _ -> EviloMotion.spatialSpec() },
-            clipInOverlayDuringTransition = OverlayClip(RectangleShape), zIndexInOverlay = 1f)
+            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+            clipInOverlayDuringTransition = OverlayClip(shape), zIndexInOverlay = 1f)
         else Modifier
     }
-    val previewShared = with(transitions) {
-        if (previewEligible && preview != null && coverKey != null) Modifier.sharedElementWithCallerManagedVisibility(
-            rememberSharedContentState(MediaCoverPreviewKey(coverKey), previewConfig),
-            visible = !preview.open, boundsTransform = { _, _ -> EviloMotion.spatialSpec() },
-            clipInOverlayDuringTransition = OverlayClip(shape), zIndexInOverlay = 2f)
-        else Modifier
-    }
+    val previewShared = if (previewEligible && coverKey != null && preview != null && header != null) {
+        mediaCoverPreviewBounds(transitions, MediaCoverPreviewKey(coverKey, header.mode), preview.visibility, shape, preview = false)
+    } else Modifier
     val shared = with(transitions) {
         if (visibility != null && coverKey != null) {
             Modifier.sharedBounds(
@@ -888,14 +968,15 @@ internal fun mediaCoverSharedModifier(coverKey: MediaCoverKey?, transitions: Sha
             )
         } else Modifier
     }
-    return shared.then(headerShared).then(previewShared)
+    return previewShared.then(headerShared).then(shared)
 }
 
 @Composable
 internal fun MediaImage(url: String?, headers: Map<String, String>, loader: SessionImages, description: String,
-    modifier: Modifier = Modifier, naturalSize: Boolean = false, pageNumber: Int? = null, onPluginDetails: (() -> Unit)? = null) {
+    modifier: Modifier = Modifier, naturalSize: Boolean = false, pageNumber: Int? = null, onPluginDetails: (() -> Unit)? = null,
+    onDecodedImage: ((coil3.Image?) -> Unit)? = null) {
     var attempt by remember(url, headers, loader) { mutableStateOf(0) }
     val request = remember(url, headers, loader, attempt, naturalSize) { loader.request(url, headers, attempt, naturalSize) }
     EviloAsyncImage(request, loader.loader, description, modifier, naturalSize, onRetry = { attempt++ },
-        address = url, pageNumber = pageNumber, onPluginDetails = onPluginDetails)
+        address = url, pageNumber = pageNumber, onPluginDetails = onPluginDetails, onDecodedImage = onDecodedImage)
 }

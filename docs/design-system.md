@@ -325,8 +325,12 @@ semantics.
   title/authors/source. The full-width hero has no rounded corners and extends under the
   transparent status bar; Back and Settings stay on its upper fade. Separate stable shared
   registrations own catalog-to-details, header-layout changes and cover-to-fullscreen preview.
-  Preview dismissal retains its cover through the complete 460ms return. Original-byte Save/Share
-  remain explicit supported actions, never automatic exports. Both headers retain shared-cover identity. Narrow windows keep one plugin/settings column.
+  The header switch shares the cover, title, author and source labels, and Back and Settings
+  actions. The full-width gradients fade on the same transition. Fullscreen preview reuses
+  the decoded cover while the Fit image loads; opening and closing animate between the cover
+  and preview bounds, with any preview zoom easing out during the return. Original-byte
+  Save/Share remain explicit supported actions, never automatic exports. Narrow windows keep
+  one plugin/settings column.
 - Long metadata and button groups wrap. Works metadata reserves a two-line title
   slot and one-line author slot; actual single-line text is vertically centered.
   Setting entrances use concise single-line 13.5sp subtitles with ellipsis rather
@@ -382,11 +386,12 @@ History, Updates, or Downloads items merely to fill four navigation slots.
   the touched page and offers Reload, Info and supported original-byte Save/Share.
   Menus never export automatically. Preparing bytes and the external action are
   separate explicit taps; cancellation/unsupported capabilities are not success.
-- Chrome-visible virtualized thumbnails use center crop, no image-card border/shadow,
-  and small page labels on a subtle lower gradient. They provide direct source-page seek without
-  touching progress. Exactly one Previous chapter and one Next chapter arrow flank
-  the scrubber; no duplicate page-arrow pair. Source identities survive wide paged
-  spreads, including first-page-alone/odd pages; RTL reverses presentation once.
+- When enabled, virtualized thumbnails appear with the controls in portrait and use
+  center crop, no image-card border/shadow, and small page labels on a subtle lower gradient.
+  Landscape omits the strip but keeps the scrubber and its drag preview. Exactly one Previous
+  chapter and one Next chapter arrow flank the scrubber; no duplicate page-arrow pair.
+  Source identities survive wide paged spreads, including first-page-alone/odd pages;
+  RTL reverses presentation once.
   Chapter picker and boundary labels are explicit, and failed chapter switches keep
   the currently displayed content until a replacement succeeds. Detail chapter lists omit a
   duplicate Chapters heading and use transparent scroll-edge fades. Provider-declared groups
@@ -422,18 +427,21 @@ History, Updates, or Downloads items merely to fill four navigation slots.
   `surface` with the existing 3dp shadow: Default is white in light mode. Bottom
   navigation retains its own container role.
 - Connected works omit the loaded-work count. Search opens its own route with
-  source-scoped history and actual editor focus. Catalogue and search retain separate
-  query/results/scroll/filter state; returning does not refresh the catalogue.
+  source-scoped history and actual editor focus. Its input has a border but no fill
+  or shadow, and the search area uses the same page background as the catalogue.
+  Catalogue and search retain separate query/results/scroll/filter state; returning
+  does not refresh the catalogue.
   The in-field Search action and IME share submission; Close returns without clearing
   saved results. Repeating an identical normalized submission is a no-op. Empty
   catalogue results retain a Search entrance because the floater is absent. The works grid has transparent
   top/bottom edge fades and leaves room for a translucent floating control card.
-  That card appears only after works and a valid source page have loaded, shows the
-  last loaded source page and Search, and never displays a pending dash. Source
-  filters appear only for declared supported provider fields; no unconditional
-  local-filter action is shown.
-  It does not invent a remote total page count. Scrolling toward later works hides it;
-  reverse scrolling or reaching the top restores it. Double-tapping its page label
+  The card appears once works are visible. Its left side shows a Position label and
+  the first visible work's number in a small badge, without a source page number or
+  loaded count. The card uses the grid's horizontal page padding, remains centered when
+  capped at 480dp, and sits 12dp above the bottom of the content area. Search and supported
+  source filters sit on the right. A non-interactive tick-mark rail on the right edge tracks
+  the scroll position. No unconditional local-filter action is shown. Scrolling toward later
+  works hides the card; reverse scrolling or reaching the top restores it. Double-tapping the position
   alternates between the top and a retained item/offset; long press explains this.
   Local author/keyword filters and title ordering apply only to loaded results.
   Approaching the last two visible rows automatically requests the next source page.

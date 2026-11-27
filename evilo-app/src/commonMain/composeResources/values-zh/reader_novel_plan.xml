@@ -54,11 +54,9 @@
     <string name="reader_resume_failed">未能保存阅读位置。</string>
     <string name="reader_resume_missing_chapter">已保存的章节不再可用，请选择章节继续阅读。</string>
     <string name="plan_chapter_picker">章节</string>
-    <string name="reader_chapter_group_all">全部章节</string>
     <string name="reader_chapter_group_ungrouped">未分组</string>
     <string name="reader_chapter_number">第 %1$s 章</string>
     <string name="reader_current_chapter">当前章节</string>
-    <string name="reader_first_page">本章首页</string>
     <string name="reader_last_page">本章末页</string>
     <string name="reader_resume_action">继续阅读</string>
 </resources>

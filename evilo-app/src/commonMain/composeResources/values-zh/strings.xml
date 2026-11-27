@@ -216,8 +216,6 @@
     <string name="settings_appearance">外观</string>
     <string name="settings_security">隐私与安全</string>
     <string name="settings_about">关于 evilo</string>
-    <string name="settings_display_group">插件显示</string>
-    <string name="settings_content_group">内容过滤</string>
     <string name="settings_merge_duplicates">合并重复插件</string>
     <string name="settings_merge_duplicates_description">同一已安装插件来自多个来源时只显示一个入口，安装记录分别保留，可在详情中选择来源。</string>
     <string name="settings_source_grouping">按插件源分组</string>

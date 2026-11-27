@@ -216,8 +216,6 @@
     <string name="settings_appearance">Appearance</string>
     <string name="settings_security">Privacy and safety</string>
     <string name="settings_about">About evilo</string>
-    <string name="settings_display_group">Plugin display</string>
-    <string name="settings_content_group">Content filtering</string>
     <string name="settings_merge_duplicates">Merge duplicate plugins</string>
     <string name="settings_merge_duplicates_description">Show one Browse entry for the same installed plugin from multiple sources. Records remain separate; choose the source in plugin details.</string>
     <string name="settings_source_grouping">Grouped by source</string>

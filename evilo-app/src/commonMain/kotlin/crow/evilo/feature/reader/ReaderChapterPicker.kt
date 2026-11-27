@@ -54,7 +54,7 @@ internal fun ReaderChapterPicker(state: MediaBrowserState, onSelect: (Int) -> Un
     var selecting by remember { mutableStateOf(false) }
     val projection = remember(state.chapters) { chapterGroups(state.chapters) }
     var selectedGroup by remember(state.selectedItem?.id) { mutableStateOf(projection.groupFor(state.chapterIndex ?: -1)) }
-    val effectiveGroup = selectedGroup?.takeIf { selected -> projection.groups.any { it.id == selected } }
+    val effectiveGroup = effectiveChapterGroup(projection.groups, selectedGroup)
     val entries = remember(projection, effectiveGroup) { projection.entriesFor(effectiveGroup) }
     LaunchedEffect(entries, state.chapterIndex) {
         val currentRow = entries.indexOfFirst { it.sourceIndex == state.chapterIndex }

@@ -107,6 +107,10 @@ internal val LocalEviloPageTransitionStyle = staticCompositionLocalOf { PageTran
 
 internal fun eviloBaseColorScheme(dark: Boolean): ColorScheme = if (dark) DarkColors else LightColors
 
+/** Preset surfaces stay near white/black; app bars take a visible share of the accent instead. */
+internal fun eviloAppBarColor(colors: ColorScheme): Color =
+    androidx.compose.ui.graphics.lerp(colors.surface, colors.primary, 0.08f)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun EviloTheme(darkTheme: Boolean = isSystemInDarkTheme(), fontFamily: FontFamily = FontFamily.Default,

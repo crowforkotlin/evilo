@@ -56,9 +56,11 @@ class MediaRouteStateTest {
     fun headerAndPreviewKeysNeverCompeteWithPageBounds() {
         val cover = MediaCoverKey(Any(), "work", "https://images.invalid/cover")
         assertEquals(MediaCoverHeaderKey(cover), MediaCoverHeaderKey(cover))
-        assertEquals(MediaCoverPreviewKey(cover), MediaCoverPreviewKey(cover))
+        val fullWidthPreview = MediaCoverPreviewKey(cover, DetailHeaderMode.FULL_WIDTH)
+        assertEquals(fullWidthPreview, MediaCoverPreviewKey(cover, DetailHeaderMode.FULL_WIDTH))
+        assertNotEquals(fullWidthPreview, MediaCoverPreviewKey(cover, DetailHeaderMode.COMPACT))
         assertNotEquals<Any>(cover, MediaCoverHeaderKey(cover))
-        assertNotEquals<Any>(MediaCoverHeaderKey(cover), MediaCoverPreviewKey(cover))
+        assertNotEquals<Any>(MediaCoverHeaderKey(cover), fullWidthPreview)
     }
 
     @Test

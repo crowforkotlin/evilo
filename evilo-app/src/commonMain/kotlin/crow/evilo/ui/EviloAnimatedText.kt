@@ -143,3 +143,42 @@ internal fun EviloAnimatedText(
         }
     }
 }
+
+/**
+ * Frequently updated values (download progress) replace only the characters that differ.
+ * The unchanged label and digits are never part of a transition, so the line stays readable.
+ */
+@Composable
+internal fun EviloChangingText(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    style: TextStyle = LocalTextStyle.current,
+) {
+    val durationScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+    if (!LocalEviloPageActive.current || durationScale <= 0f) {
+        Text(text, modifier, color = color, style = style, maxLines = 1, softWrap = false)
+        return
+    }
+    val distance = with(LocalDensity.current) { 4.dp.roundToPx() }
+    androidx.compose.foundation.layout.Row(modifier.clearAndSetSemantics { this.text = AnnotatedString(text) }) {
+        text.forEachIndexed { index, character ->
+            key(index) {
+                AnimatedContent(
+                    targetState = character,
+                    contentAlignment = Alignment.TopStart,
+                    label = "character-replacement",
+                    transitionSpec = {
+                        (fadeIn(EviloMotion.componentSpec()) +
+                            slideInVertically(EviloMotion.componentSpec()) { distance } togetherWith
+                            fadeOut(EviloMotion.exitSpec()) +
+                            slideOutVertically(EviloMotion.exitSpec()) { -distance })
+                            .using(SizeTransform(clip = false) { _, _ -> EviloMotion.componentSpec() })
+                    },
+                ) { displayed ->
+                    Text(displayed.toString(), color = color, style = style, maxLines = 1, softWrap = false)
+                }
+            }
+        }
+    }
+}

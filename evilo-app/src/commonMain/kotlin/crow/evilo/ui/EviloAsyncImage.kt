@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +52,7 @@ import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.compose.CrossfadePainter
+import coil3.compose.asPainter
 import coil3.decode.DataSource
 import coil3.request.ImageRequest
 import crow.evilo.app.resources.*
@@ -78,6 +80,9 @@ internal fun EviloAsyncImage(
     onPluginDetails: (() -> Unit)? = null,
     onFailure: ((ImageFailure?) -> Unit)? = null,
     pageFade: Boolean = true,
+    onDecodedImage: ((coil3.Image?) -> Unit)? = null,
+    fallbackImage: coil3.Image? = null,
+    containerColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surfaceContainerHighest,
 ) {
     val progressFlow = remember(request) { runCatching { crow.evilo.app.imageRequestLoadState(request) }.getOrNull() }
     val loadState = progressFlow?.collectAsState()?.value
@@ -88,9 +93,10 @@ internal fun EviloAsyncImage(
     var state by remember(request, loader) { mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty) }
     var showDetails by remember(request, loader) { mutableStateOf(false) }
     val motionDurationScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
-    val transform: (AsyncImagePainter.State) -> AsyncImagePainter.State = remember(presentation, contentScale, motionDurationScale, pageFade) {
+    val hasFallback = fallbackImage != null
+    val transform: (AsyncImagePainter.State) -> AsyncImagePainter.State = remember(presentation, contentScale, motionDurationScale, pageFade, hasFallback) {
         { next ->
-            if (next is AsyncImagePainter.State.Success) next.copy(painter = imageRevealPainter(
+            if (next is AsyncImagePainter.State.Success && !hasFallback) next.copy(painter = imageRevealPainter(
                 next.painter, next.result.dataSource, presentation, pageFade,
                 motionDurationScale?.scaleFactor ?: 1f, contentScale,
             )) else next
@@ -118,6 +124,8 @@ internal fun EviloAsyncImage(
         if (latestActive && latestRequest == request && latestFailure == retryFailure) latestRetry?.invoke()
     }
     val image = (state as? AsyncImagePainter.State.Success)?.result?.image
+    val latestDecodedImage by rememberUpdatedState(onDecodedImage)
+    if (onDecodedImage != null) SideEffect { latestDecodedImage?.invoke(image) }
     LaunchedEffect(request, loader, image != null, failure != null, active, loadState?.phase) {
         if (request == null || image != null || failure != null || !active) loadingVisible = false
         else if (!loadingVisible && loadState?.phase != crow.evilo.app.ImageLoadPhase.READY) {
@@ -136,14 +144,19 @@ internal fun EviloAsyncImage(
         ImagePresentation.COVER -> Res.string.source_image_missing
     })
         else failure?.let { imageFailureLabel(it) } ?: stringResource(Res.string.image_loading)
-    BoxWithConstraints(sized.background(MaterialTheme.colorScheme.surfaceContainerHighest).semantics {
-        if (image == null) stateDescription = status
+    BoxWithConstraints(sized.background(containerColor).semantics {
+        if (image == null && (fallbackImage == null || failure != null)) stateDescription = status
     }, contentAlignment = Alignment.Center) {
+        if (fallbackImage != null && image == null && failure == null) {
+            val context = coil3.compose.LocalPlatformContext.current
+            androidx.compose.foundation.Image(remember(fallbackImage, context) { fallbackImage.asPainter(context) },
+                contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = contentScale)
+        }
         if (request != null) AsyncImage(model = request, contentDescription = description, imageLoader = loader,
             modifier = Modifier.fillMaxSize(), contentScale = contentScale, transform = transform, onState = { state = it })
         androidx.compose.animation.AnimatedVisibility(
             visible = loadingVisible && image == null && failure == null && request != null && placeholder == null &&
-                presentation != ImagePresentation.ICON,
+                !hasFallback && presentation != ImagePresentation.ICON,
             enter = androidx.compose.animation.fadeIn(EviloMotion.componentSpec()),
             exit = androidx.compose.animation.fadeOut(EviloMotion.componentSpec()),
         ) {
@@ -152,7 +165,8 @@ internal fun EviloAsyncImage(
                 else EviloLayout.MinimumTouchTarget)
         }
         if (image == null) {
-            if (loadingVisible && request != null && failure == null && presentation == ImagePresentation.COVER && active && (motionDurationScale?.scaleFactor ?: 1f) > 0f) {
+            if (!hasFallback && loadingVisible && request != null && failure == null && presentation == ImagePresentation.COVER &&
+                active && (motionDurationScale?.scaleFactor ?: 1f) > 0f) {
                 val shimmer = rememberInfiniteTransition(label = "cover shimmer")
                 val fraction by shimmer.animateFloat(-1f, 2f, infiniteRepeatable(tween(1600)), label = "cover shimmer position")
                 val highlight = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f)

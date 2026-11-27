@@ -11,14 +11,15 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -134,33 +135,38 @@ fun EviloSearchHistoryChips(
     val inputEnabled = active && displayed == requested && opacity.value == 1f
     val latestInputEnabled by rememberUpdatedState(inputEnabled)
     val expandLabel = stringResource(if (expanded) Res.string.search_history_collapse else Res.string.search_history_expand)
+    val titleStyle = MaterialTheme.typography.labelMedium
+    val titleGlyph = with(LocalDensity.current) { titleStyle.fontSize.toDp() }
     Column(modifier.graphicsLayer { alpha = opacity.value }
-        .then(if (inputEnabled) Modifier else Modifier.clearAndSetSemantics { })) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small),
+        .then(if (inputEnabled) Modifier else Modifier.clearAndSetSemantics { }),
+        verticalArrangement = Arrangement.spacedBy(EviloSpacing.ExtraSmall)) {
+        // Title, capsules and the clear control share the caller's start/end edges.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(EviloSpacing.ExtraSmall),
             verticalAlignment = Alignment.CenterVertically) {
-            Icon(EviloIcons.History, null, Modifier.size(EviloLayout.InlineIconSize),
+            Icon(EviloIcons.History, null, Modifier.size(titleGlyph),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(stringResource(Res.string.search_history_title), Modifier.weight(1f),
-                style = MaterialTheme.typography.labelLarge)
+                style = titleStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
             EviloGlassSurface(shape = CircleShape) {
-                Box(Modifier.size(EviloLayout.MinimumTouchTarget).clip(CircleShape)
+                Box(Modifier.size(32.dp).clip(CircleShape)
                     .clickable(enabled = inputEnabled, role = Role.Button,
                         onClickLabel = stringResource(Res.string.search_history_clear)) {
                         if (latestInputEnabled) { transfer?.cancel(); onClear() }
                     }, contentAlignment = Alignment.Center) {
-                    Icon(EviloIcons.Delete, stringResource(Res.string.search_history_clear), Modifier.size(EviloLayout.InlineIconSize))
+                    Icon(EviloIcons.Delete, stringResource(Res.string.search_history_clear), Modifier.size(16.dp))
                 }
             }
         }
         HistoryTermsLayout(displayed, expansion, overflow, { overflow = it }) { term ->
             HistoryLabel(term, onPick, onRemove, termModifier(term), enabled = inputEnabled)
         }
-        if (overflow) TextButton(onClick = {
-            if (latestInputEnabled) { transfer?.cancel(); expanded = !expanded }
-        }, enabled = inputEnabled, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-            Text(expandLabel, style = MaterialTheme.typography.labelMedium)
-            Icon(EviloIcons.Down, null, Modifier.size(EviloLayout.InlineIconSize)
-                .graphicsLayer { rotationZ = 180f * expansion })
+        // Same control as the work description: an indicator-free chevron below the faded edge.
+        if (overflow) Box(Modifier.fillMaxWidth().height(32.dp)
+            .clickable(enabled = inputEnabled, interactionSource = remember { MutableInteractionSource() },
+                indication = null, onClickLabel = expandLabel) {
+                if (latestInputEnabled) { transfer?.cancel(); expanded = !expanded }
+            }, contentAlignment = Alignment.Center) {
+            Icon(EviloIcons.Down, expandLabel, Modifier.graphicsLayer { rotationZ = 180f * expansion })
         }
     }
 }
@@ -255,11 +261,11 @@ private fun HistoryLabel(term: String, onPick: (String) -> Unit, onRemove: (Stri
         }
     }
     CompositionLocalProvider(LocalViewConfiguration provides compactConfiguration) {
-    // The capsule clips both action ripples to the same visible rounded boundary.
-    Row(Modifier.width(IntrinsicSize.Max).clip(CircleShape).background(container),
+    // The capsule clips both action ripples to the same visible rounded boundary. The 48dp
+    // touch height comes from the view configuration, not from a taller painted capsule.
+    Row(Modifier.width(IntrinsicSize.Max).height(IntrinsicSize.Min).clip(CircleShape).background(container),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)
-            .heightIn(min = EviloLayout.MinimumTouchTarget)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = pickLabel) {
                 if (latestEnabled) {
                     val complete = { if (latestEnabled) latestPick(term) }
@@ -268,16 +274,16 @@ private fun HistoryLabel(term: String, onPick: (String) -> Unit, onRemove: (Stri
                 }
             }.semantics {
                 customActions = listOf(CustomAccessibilityAction(removeLabel) { remove(); latestEnabled })
-            }.padding(horizontal = EviloSpacing.ExtraSmall + 8.dp, vertical = EviloSpacing.ExtraSmall + 5.dp),
+            }.padding(start = 12.dp, end = EviloSpacing.ExtraSmall, top = 8.dp, bottom = 8.dp),
             contentAlignment = Alignment.CenterEnd) {
             // Stable text has no replacement animation; the flying label is only a drawing copy.
             Text(term, modifier = termModifier.onGloballyPositioned { coordinates = it },
                 onTextLayout = { layout = it }, style = style,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink)
         }
-        Box(Modifier.width(closeTarget).heightIn(min = EviloLayout.MinimumTouchTarget)
+        Box(Modifier.width(closeTarget + 6.dp).fillMaxHeight()
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = removeLabel, onClick = remove)
-            .padding(horizontal = EviloSpacing.ExtraSmall), contentAlignment = Alignment.Center) {
+            .padding(start = EviloSpacing.ExtraSmall, end = 10.dp), contentAlignment = Alignment.Center) {
             Icon(EviloIcons.Close, removeLabel, Modifier.size(glyphSize), tint = ink)
         }
     }

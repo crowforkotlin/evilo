@@ -44,7 +44,9 @@ internal fun AppearanceSettingsSection() {
     val reveal = LocalEviloThemeReveal.current
     var sheetPreset by remember { mutableStateOf<ThemePreset?>(null) }
     val pageActive = LocalEviloPageActive.current
-    val enabled = state.initialized && !state.saving && !reveal.running && pageActive && sheetPreset == null
+    val interactive = state.initialized && !state.saving && !reveal.running && pageActive && sheetPreset == null
+    // Saves, reveals and page exits block input without flashing disabled colors.
+    val enabled = state.initialized
     val custom = state.settings.customColors
     var primary by rememberSaveable(custom.primary) { mutableStateOf(custom.primary) }
     var secondary by rememberSaveable(custom.secondary) { mutableStateOf(custom.secondary) }
@@ -60,7 +62,7 @@ internal fun AppearanceSettingsSection() {
         }
         AppearanceSettingsGroup("appearance.mode", stringResource(Res.string.appearance_mode)) {
             AppearanceModeChoices(state.settings.mode, enabled) { mode, origin ->
-                if (enabled && mode != state.settings.mode) reveal.change(origin) {
+                if (interactive && mode != state.settings.mode) reveal.change(origin) {
                     store.dispatch(AppearanceSettingsIntent.SelectMode(mode))
                 }
             }
@@ -70,11 +72,11 @@ internal fun AppearanceSettingsSection() {
                 settings = state.settings,
                 enabled = enabled,
                 onSelect = { preset, origin ->
-                    if (enabled && preset != state.settings.preset) reveal.change(origin) {
+                    if (interactive && preset != state.settings.preset) reveal.change(origin) {
                         store.dispatch(AppearanceSettingsIntent.SelectPreset(preset))
                     }
                 },
-                onViewAll = { previewedPreset -> if (enabled) sheetPreset = previewedPreset },
+                onViewAll = { previewedPreset -> if (interactive) sheetPreset = previewedPreset },
             )
         }
         AppearanceSettingsGroup("appearance.custom_colors", stringResource(Res.string.appearance_custom_colors), tintContent = false) {
@@ -96,7 +98,7 @@ internal fun AppearanceSettingsSection() {
                     tertiary = custom.tertiary
                 },
                 onApply = { origin ->
-                    if (enabled && (state.settings.preset != ThemePreset.CUSTOM || draft != custom)) reveal.change(origin) {
+                    if (interactive && (state.settings.preset != ThemePreset.CUSTOM || draft != custom)) reveal.change(origin) {
                         store.dispatch(AppearanceSettingsIntent.ApplyCustomColors(draft))
                     }
                 },
