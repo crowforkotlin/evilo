@@ -96,6 +96,11 @@ import crow.evilo.feature.browse.PluginLoadDiagnosticsDialog
 import crow.evilo.architecture.closeResources
 import crow.evilo.model.MediaItem
 import crow.evilo.model.MediaKind
+import crow.evilo.plugin.api.PluginAccessActionKind
+import crow.evilo.plugin.api.PluginAccessStatus
+import crow.evilo.plugin.api.PluginConfiguration
+import crow.evilo.plugin.api.PluginInteractionLocation
+import crow.evilo.plugin.api.forFilterSurface
 import crow.evilo.ui.EviloLayout
 import crow.evilo.ui.EviloAsyncImage
 import crow.evilo.ui.EviloEmptyState
@@ -142,21 +147,28 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
     val catalogDisplay by catalogDisplayStore.state.collectAsState()
     var catalogSettingsOpen by rememberSaveable(installationKey) { mutableStateOf(false) }
     var settingsOpen by remember(session) { mutableStateOf(false) }
-    var previewTarget by remember(session, kind) { mutableStateOf<MediaCoverPreviewTarget?>(null) }
-    var previewOpen by remember(session, kind) { mutableStateOf(false) }
-    val previewTransition = updateTransition(previewOpen, label = "cover-preview")
-    val previewRetained = mediaCoverPreviewRetained(previewTransition.currentState, previewTransition.targetState, previewTransition.isRunning)
     val coverStatusBar = remember(session) { MutableStateFlow(false) }
     val imeVisible = eviloImeVisible()
     val controller = if (browserSession != null) {
         val parameters = remember(browserSession, kind) { parametersOf(browserSession, kind) }
         koinInject<MediaBrowserController>(parameters = { parameters })
     } else null
-    val images = remember(browserSession, imageLoader) { browserSession?.let(imageLoader::sessionImages) }
     val stateFlow = remember(controller, kind) { controller?.state ?: MutableStateFlow(MediaBrowserState(kind, busy = connecting)) }
     val observed by key(controller, kind) { stateFlow.collectAsState() }
+    val accountGeneration = observed.accountGeneration
+    val images = remember(browserSession, imageLoader, accountGeneration) { browserSession?.let(imageLoader::sessionImages) }
+    var previewTarget by remember(session, kind, accountGeneration) { mutableStateOf<MediaCoverPreviewTarget?>(null) }
+    var previewOpen by remember(session, kind, accountGeneration) { mutableStateOf(false) }
+    val previewTransition = updateTransition(previewOpen, label = "cover-preview")
+    val previewRetained = mediaCoverPreviewRetained(previewTransition.currentState, previewTransition.targetState, previewTransition.isRunning)
     val rawState = mediaRouteState(observed, kind, sessionReady = session != null, connecting = connecting, connectionError = connectionError)
-    val state = rememberMediaLoadingPresentation(rawState, controller ?: kind)
+    val state = rememberMediaLoadingPresentation(rawState, (controller ?: kind) to accountGeneration)
+    val interactionFlow = remember(controller) { controller?.interaction ?: MutableStateFlow(PluginInteractionState()) }
+    val pluginInteraction by key(controller) { interactionFlow.collectAsState() }
+    val interactionScreen = pluginInteraction.screen
+    val interactionOpen = interactionScreen != null
+    val configuration = (browserSession ?: session)?.pluginConfiguration ?: PluginConfiguration()
+    val legacyAccessAvailable = configuration.actions.any { it.kind == PluginAccessActionKind.SESSION_TOKEN }
     val readerWork = remember(installationKey, state.selectedItem?.id) { readerWorkKey(installationKey, state) }
     val effectiveReaderSettings = readerSettings.forWork(readerWork)
     val experienceStore = koinInject<ReaderExperienceStore>()
@@ -175,9 +187,9 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
         if (themeRegistration != null) themeOwner?.register(themeRegistration)
         onDispose { if (themeRegistration != null) themeOwner?.unregister(themeRegistration) }
     }
-    val savedPages = key(session) { rememberSaveableStateHolder() }
-    // A session replacement cannot inherit an in-flight gesture with the same media key.
-    val backTransition = key(session, kind) { rememberEviloBackTransition(state, ::mediaPageKey) }
+    val savedPages = key(session, accountGeneration) { rememberSaveableStateHolder() }
+    // A session or account replacement cannot inherit a transition holding the old media.
+    val backTransition = key(session, kind, accountGeneration) { rememberEviloBackTransition(state, ::mediaPageKey) }
     val parentBackOwner = crow.evilo.ui.LocalEviloBrowserBackOwner.current
     val focus = remember { FocusRequester() }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
@@ -189,8 +201,8 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
         coverStatusBar.value = pageActive && connected && (previewRetained ||
             state.page == MediaBrowserPage.DETAILS && headerMode == DetailHeaderMode.FULL_WIDTH)
     }
-    if (accessOpen && pageActive && connected && session != null && controller != null) PluginFilterSheet(
-        (browserSession ?: session).pluginConfiguration, state.filters, MediaCatalogSort.SOURCE, "", "",
+    if (accessOpen && pageActive && connected && controller != null && legacyAccessAvailable) PluginFilterSheet(
+        configuration, emptyMap(), MediaCatalogSort.SOURCE, "", "",
         onApply = { _, _, _, _ -> }, onCredential = controller::grantCredential, onDismiss = { accessOpen = false },
         authorizedRequirements = state.authorizedRequirements, onRevoke = controller::revokeCredential,
         onRetryAccess = { controller.dispatch(MediaBrowserIntent.Retry) }, accessOnly = true)
@@ -198,7 +210,28 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
         focusManager.clearFocus(force = true)
         keyboard?.hide()
     }
+    val openInteraction: (String, PluginInteractionLocation, String?) -> Unit = { entry, location, requirement ->
+        if (pageActive && connected && !previewRetained && !accessOpen && !settingsOpen && !catalogSettingsOpen) {
+            releaseSearchFocus()
+            controller?.dispatch(MediaBrowserIntent.OpenInteraction(entry, location, requirement))
+        }
+    }
+    val interactionSource = browserSession?.source?.descriptor?.name ?: pluginName
+    val interactionOwner = stringResource(Res.string.plugin_interaction_owner, interactionSource)
+    if (interactionScreen != null && controller != null && pageActive && connected) PluginInteractionSheet(
+        interactionScreen, interactionOwner,
+        onDismiss = { controller.dispatch(MediaBrowserIntent.CloseInteraction) },
+        onRetryOpen = { controller.dispatch(MediaBrowserIntent.RetryInteractionOpen) },
+        onSubmit = { revision, action, values -> controller.dispatch(MediaBrowserIntent.SubmitInteraction(revision, action, values)) },
+    )
     val toasts = LocalEviloToastState.current
+    val completionMessage = pluginInteraction.completionMessage?.text()
+    LaunchedEffect(controller, completionMessage, pageActive, connected) {
+        if (completionMessage != null && pageActive && connected) {
+            toasts.show(completionMessage, title = interactionOwner)
+            controller?.clearInteractionMessage()
+        }
+    }
     val platformFailure = stringResource(Res.string.reader_platform_failed)
     // Native window state belongs to the live browser, not animated chapter copies.
     // Theme reveals disable input but must not restore and reapply orientation.
@@ -218,29 +251,31 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
     val errorTitle = mediaFailureTitle(state.page)
     val retryLabel = stringResource(Res.string.source_retry)
     val nestedBack = connected && state.page != MediaBrowserPage.CATALOG
+    val overlayOpen = showLoadDiagnostics || settingsOpen || catalogSettingsOpen || accessOpen || interactionOpen || previewRetained
+    val latestOverlayOpen by rememberUpdatedState(overlayOpen)
     val currentMediaKey = mediaPageKey(state)
     val nestedStillCurrent: () -> Boolean = {
-        (parentBackOwner?.canHandle(installationKey) != false) && connectedFlow.value &&
-            controller?.state?.value?.let { mediaPageKey(it) == currentMediaKey } == true
+        !latestOverlayOpen && (parentBackOwner?.canHandle(installationKey) != false) && connectedFlow.value &&
+            controller?.state?.value?.let { mediaPageKey(it) == currentMediaKey && it.accountGeneration == accountGeneration } == true
     }
     val performBack: () -> Unit = {
         releaseSearchFocus()
         controller?.dispatch(MediaBrowserIntent.Back)
     }
     val pageBack = rememberEviloBackAction(backTransition, state, session to currentMediaKey,
-        enabled = pageActive && nestedBack && !showLoadDiagnostics && !settingsOpen && !catalogSettingsOpen && !accessOpen && !previewRetained,
+        enabled = pageActive && nestedBack && !overlayOpen,
         canHandle = nestedStillCurrent, onBack = performBack)
     // Close belongs only to the parent page transition. Do not enqueue a second
     // media handle waiting for a media key that closing the home route cannot change.
     val close: () -> Unit = {
-        if (pageActive && parentBackOwner?.canHandle(installationKey) != false &&
-            !settingsOpen && !catalogSettingsOpen && !accessOpen && !previewRetained) {
+        if (pageActive && parentBackOwner?.canHandle(installationKey) != false && !overlayOpen) {
             releaseSearchFocus()
             (parentBackOwner?.close ?: onClose)()
         }
     }
     val back: () -> Unit = {
         if (previewRetained) previewOpen = false
+        else if (interactionOpen) controller?.dispatch(MediaBrowserIntent.CloseInteraction)
         else if (accessOpen) accessOpen = false
         else if (settingsOpen) settingsOpen = false
         else if (catalogSettingsOpen) catalogSettingsOpen = false
@@ -250,10 +285,14 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
             (parentBackOwner?.back ?: onClose)()
         }
     }
-    LaunchedEffect(state.page, connected) {
+    LaunchedEffect(controller, state.page, connected) {
         if (state.page != MediaBrowserPage.DETAILS || !connected) previewOpen = false
         if (state.page != MediaBrowserPage.READER || !connected) settingsOpen = false
         if (state.page !in setOf(MediaBrowserPage.CATALOG, MediaBrowserPage.DETAILS) || !connected) catalogSettingsOpen = false
+        if (!connected) {
+            accessOpen = false
+            controller?.dismissDisconnectedInteraction()
+        }
     }
     if (catalogSettingsOpen && state.page in setOf(MediaBrowserPage.CATALOG, MediaBrowserPage.DETAILS) && connected && pageActive) MediaCatalogSettingsSheet(
         catalogDisplay, installationKey, catalogDisplayStore::dispatch, onDismiss = { catalogSettingsOpen = false },
@@ -275,11 +314,11 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
     val latestOnClose by rememberUpdatedState(onClose)
     if (!androidx.compose.ui.platform.LocalInspectionMode.current) {
         androidx.compose.ui.backhandler.PredictiveBackHandler(
-            enabled = pageActive && !nestedBack && !showLoadDiagnostics && !settingsOpen && !catalogSettingsOpen && !accessOpen && !previewRetained,
+            enabled = pageActive && !nestedBack && !overlayOpen,
             onBack = remember {
                 { progress ->
                     val startedKey = latestBrowserKey
-                    fun current(): Boolean = latestBrowserActive && latestBrowserKey == startedKey &&
+                    fun current(): Boolean = latestBrowserActive && !latestOverlayOpen && latestBrowserKey == startedKey &&
                         latestParentBackOwner?.canHandle(startedKey) != false &&
                         (!latestConnectedFlow.value || latestController?.state?.value?.page == MediaBrowserPage.CATALOG)
                     if (current()) {
@@ -298,11 +337,11 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
                 }
             })
     }
-    EviloPredictiveBackHandler(pageActive && nestedBack && !showLoadDiagnostics && !settingsOpen && !catalogSettingsOpen && !accessOpen && !previewRetained,
+    EviloPredictiveBackHandler(pageActive && nestedBack && !overlayOpen,
         backTransition, state, navigationKey = session to currentMediaKey, onBack = performBack,
         canHandle = nestedStillCurrent)
-    LaunchedEffect(controller, state.page, pageActive) {
-        if (pageActive && state.page != MediaBrowserPage.SEARCH && !imeVisible) focus.requestFocus()
+    LaunchedEffect(controller, state.page, pageActive, overlayOpen) {
+        if (pageActive && !overlayOpen && state.page != MediaBrowserPage.SEARCH && !imeVisible) focus.requestFocus()
     }
     val hasDisplayedContent = when (state.page) {
         MediaBrowserPage.CATALOG, MediaBrowserPage.SEARCH -> state.items.isNotEmpty()
@@ -318,12 +357,12 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
     }
     DisposableEffect(toasts) { onDispose { errorToastId?.let { toasts.dismiss(it, notify = false) } } }
     DisposableEffect(images) { onDispose { images?.close() } }
-    LaunchedEffect(controller, images, browserSession) {
+    LaunchedEffect(controller, browserSession) {
         try {
-            if (controller != null && images != null) controller.dispatch(MediaBrowserIntent.Search(""))
+            controller?.dispatch(MediaBrowserIntent.Search(""))
             awaitCancellation()
         } finally {
-            closeResources({ images?.close() }, { controller?.close() }, { browserSession?.close() })
+            closeResources({ controller?.close() }, { browserSession?.close() })
         }
     }
     // A single focus target survives AnimatedContent's incoming/outgoing copies.
@@ -334,14 +373,15 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
     }) {
     // Recreate the transition observer with the new session's SeekableTransitionState.
     // Pending -> connected must not reuse an observer bound to the pending owner.
-    key(session, kind) {
+    key(session, kind, accountGeneration) {
     SharedTransitionLayout(Modifier.fillMaxSize()) {
     val coverTransitions = this
     Box(Modifier.fillMaxSize()) {
     EviloPageTransition(state, contentKey = ::mediaPageKey, depth = { it.page.navigationDepth() },
         label = "media-page", backState = backTransition) { displayed ->
     val state = displayed
-    val displayedActive = LocalEviloPageActive.current && pageActive && !previewRetained
+    val displayedActive = LocalEviloPageActive.current && pageActive && !previewRetained && !interactionOpen
+    val surface = displayed.page.filterSurface()
     var displayedReaderSettings by remember(mediaPageKey(displayed)) { mutableStateOf(readerSettings.forWork(readerWorkKey(installationKey, displayed))) }
     if (displayedActive) androidx.compose.runtime.SideEffect {
         displayedReaderSettings = readerSettings.forWork(readerWorkKey(installationKey, displayed))
@@ -382,6 +422,13 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
                     }
                 },
                 actions = {
+                    if (surface != null && connected && controller != null) {
+                        val location = if (displayed.page == MediaBrowserPage.SEARCH) PluginInteractionLocation.SEARCH else PluginInteractionLocation.CATALOG
+                        val entries = configuration.entries.filter { location in it.locations }
+                        PluginInteractionMenu(entries, enabled = displayedActive && !observed.busy && !overlayOpen,
+                            onOpen = { openInteraction(it, location, null) },
+                            onLegacyAccess = if (legacyAccessAvailable) ({ releaseSearchFocus(); accessOpen = true }) else null)
+                    }
                     if (displayed.page in setOf(MediaBrowserPage.CATALOG, MediaBrowserPage.DETAILS)) IconButton(
                         onClick = {
                             if (displayedActive) {
@@ -419,6 +466,21 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
                         else Modifier.widthIn(max = EviloLayout.ContentMaxWidth)).fillMaxSize()) {
                         savedPages.SaveableStateProvider(mediaPageKey(displayed)) {
                             val retry: () -> Unit = { if (displayedActive) controller.dispatch(MediaBrowserIntent.Retry) }
+                            val openAccess: () -> Unit = {
+                                if (displayedActive && legacyAccessAvailable) {
+                                    releaseSearchFocus()
+                                    accessOpen = true
+                                }
+                            }
+                            val openAccessInteraction: (String, String) -> Unit = { entry, requirement ->
+                                if (displayedActive) openInteraction(entry, PluginInteractionLocation.ACCESS, requirement)
+                            }
+                            val optionLoader = remember(controller, surface, configuration) {
+                                if (surface == null || configuration.scopedGroups.none { scoped ->
+                                        surface in scoped.surfaces && scoped.group.fields.any { it.dynamicOptions }
+                                    }) null
+                                else PluginFilterOptionLoader { query, draft -> controller.queryFilterOptions(surface, query, draft) }
+                            }
                             when (displayed.page) {
                                 MediaBrowserPage.CATALOG, MediaBrowserPage.SEARCH -> MediaCatalog(displayed, images, historyScope,
                                     displaySettings = catalogDisplay.preferences.effective(installationKey),
@@ -429,12 +491,9 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
                                     onSearch = { if (displayedActive) controller.dispatch(MediaBrowserIntent.SubmitSearch(it)) },
                                     onQuery = { if (displayedActive) controller.dispatch(MediaBrowserIntent.EditSearch(it)) },
                                     onRefresh = { if (displayedActive) controller.dispatch(MediaBrowserIntent.RefreshList) },
-                                    configuration = (browserSession ?: session).pluginConfiguration,
+                                    configuration = configuration.forFilterSurface(surface),
                                     onFilters = { values -> if (displayedActive) controller.dispatch(MediaBrowserIntent.ApplyFilters(values)) },
-                                    onCredential = { action, account, secret ->
-                                        if (displayedActive) controller.grantCredential(action, account, secret)
-                                    },
-                                    onRevoke = { if (displayedActive) controller.revokeCredential(it) },
+                                    onQueryFilterOptions = optionLoader, onAccess = openAccess, onAccessInteraction = openAccessInteraction,
                                     onMore = { if (displayedActive) controller.dispatch(MediaBrowserIntent.LoadMore) },
                                     onItem = {
                                         if (displayedActive) {
@@ -448,7 +507,8 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
                                 MediaBrowserPage.DETAILS -> MediaDetails(displayed, images,
                                     { if (displayedActive) controller.dispatch(MediaBrowserIntent.OpenChapter(it)) }, pagePadding, onPluginDetails, retry,
                                     coverTransitions = coverTransitions, shareCovers = true,
-                                    configuration = (browserSession ?: session).pluginConfiguration, onAccess = { if (displayedActive) accessOpen = true },
+                                    configuration = configuration, onAccess = openAccess, onAccessInteraction = openAccessInteraction,
+                                    onInteraction = { entry -> if (displayedActive) openInteraction(entry, PluginInteractionLocation.WORK_DETAILS, null) },
                                     resume = experience.positions.firstOrNull { it.work == readerWorkKey(installationKey, displayed) },
                                     headerMode = headerMode, sourceName = pluginName.ifBlank { session.source.descriptor.name },
                                     onBack = back, onSettings = { if (displayedActive) catalogSettingsOpen = true },
@@ -460,8 +520,8 @@ fun MediaBrowserRoute(session: MediaSourceSession?, kind: MediaKind, onClose: ()
                                     { if (displayedActive) controller.dispatch(MediaBrowserIntent.OpenChapter(it)) }, back, close,
                                     onSettings = { if (displayedActive) settingsOpen = true }, onPluginDetails = onPluginDetails,
                                     onRetry = retry, installationKey = installationKey,
-                                    onAccess = { if (displayedActive) accessOpen = true }, guideSession = guideSession,
-                                    guideEnabled = !settingsOpen && !accessOpen)
+                                    onAccess = openAccess, guideSession = guideSession, onAccessInteraction = openAccessInteraction,
+                                    guideEnabled = !settingsOpen && !accessOpen && !interactionOpen)
                             }
                         }
                     }
@@ -548,7 +608,8 @@ internal fun catalogLoadingPlacement(busy: Boolean, hasItems: Boolean, refreshin
 internal fun mediaRouteState(observed: MediaBrowserState, kind: MediaKind, sessionReady: Boolean,
     connecting: Boolean, connectionError: String?): MediaBrowserState =
     if (!sessionReady) MediaBrowserState(kind, busy = connecting, error = connectionError)
-    else if (observed.page == MediaBrowserPage.CATALOG && observed.searchPage == 0 && observed.error == null && !observed.busy)
+    else if (observed.page == MediaBrowserPage.CATALOG && observed.searchPage == 0 && observed.error == null && !observed.busy &&
+        !observed.listNeedsReload)
         observed.copy(busy = true)
     else observed
 
@@ -612,7 +673,8 @@ internal fun mediaContentEntrance(hasContent: Boolean): Modifier {
 @Composable
 private fun MediaDetails(state: MediaBrowserState, images: SessionImages, onChapter: (Int) -> Unit, pagePadding: Dp,
     onPluginDetails: (() -> Unit)?, onRetry: () -> Unit, coverTransitions: SharedTransitionScope, shareCovers: Boolean,
-    configuration: crow.evilo.plugin.api.PluginConfiguration, onAccess: () -> Unit,
+    configuration: PluginConfiguration, onAccess: () -> Unit, onAccessInteraction: (String, String) -> Unit,
+    onInteraction: (String) -> Unit,
     resume: ReaderReadingProgress? = null, headerMode: DetailHeaderMode = DetailHeaderMode.FULL_WIDTH,
     sourceName: String = "", onBack: () -> Unit = {}, onSettings: () -> Unit = {},
     onCover: (MediaCoverPreviewTarget) -> Unit = {}) {
@@ -705,10 +767,21 @@ private fun MediaDetails(state: MediaBrowserState, images: SessionImages, onChap
                     ExpandableMediaDescription(description, item.id.toString())
                 }
             } }
-            if (state.access.isNotEmpty()) item(key = "access") {
+            val entries = configuration.entries.filter { PluginInteractionLocation.WORK_DETAILS in it.locations }
+            if (entries.isNotEmpty()) item(key = "plugin-actions") {
+                androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = pagePadding),
+                    horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
+                    entries.forEach { entry ->
+                        OutlinedButton(onClick = { onInteraction(entry.id) }, enabled = active && !state.busy) {
+                            Text(entry.label.text())
+                        }
+                    }
+                }
+            }
+            if (state.access.any { it.status != PluginAccessStatus.READY }) item(key = "access") {
                 Box(Modifier.padding(horizontal = pagePadding).animateItem(fadeInSpec = EviloMotion.componentSpec(),
                     placementSpec = EviloMotion.spatialSpec(), fadeOutSpec = EviloMotion.exitSpec())) {
-                    PluginAccessNotice(state, configuration, onAccess)
+                    PluginAccessNotice(state, configuration, onAccess, onInteraction = onAccessInteraction)
                 }
             }
             if (resume != null && state.detailsLoaded && !state.busy) item(key = "resume") {

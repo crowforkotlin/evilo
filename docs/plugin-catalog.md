@@ -319,6 +319,10 @@ required `media.catalog.v1`. Required new features/minor 1 must set
 Optional typed filters retain old operation defaults. Their schema fits 12 KiB,
 with bounded groups/fields/options/values and earlier-field equality dependencies;
 unknown optional controls are omitted, required unknown controls are refused.
+Protocol 1.2 adds `configuration.scoped-filters.v1` and `interaction.pages.v1`.
+Older hosts that understand `protocol` reject a missing required capability;
+optional scoped filters and page entries are omitted. See
+[Plugin interactions and filters](plugin-interactions.md) for author examples.
 The full runtime descriptor, including configuration, must equal its verified
 signed descriptor. These are source contracts, not a new exported release.
 

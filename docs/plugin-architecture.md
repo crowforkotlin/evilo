@@ -14,7 +14,8 @@ The protocol SDK is published as `io.github.crowforkotlin.evilo:evilo-library`.
 This repository pins that release in `gradle/libs.versions.toml`
 (`evilo-plugin-sdk`) and consumes the artifact. Plugins pin the same coordinate;
 no protocol source is copied into a provider repository. A local composite
-(`-Pevilo.useLocalSdk`) substitutes the SDK during development.
+(`-Pevilo.sdkPath=../evilo-library`) substitutes an SDK checkout during development.
+`-Pevilo.useLocalSdk` instead adds Maven Local for this dependency.
 
 The host has two shared Gradle modules plus the SDK artifact: `evilo-app` contains
 every Compose page, theme/resource, Coil loader, and image header limits;
@@ -55,6 +56,10 @@ the upstream compiler rejects this, as well as suspend functions and overloads.
 Changing a bridge method needs an explicit ABI compatibility decision, not just
 an additive JSON field. Optional extension fields/capabilities must have defined
 fallback behavior; unknown required capabilities fail before execution.
+
+Protocol 1.2 adds scoped filters and plugin-owned pages without changing the
+Wasmline bridge methods. See [Plugin interactions and filters](plugin-interactions.md)
+for signed declarations, request and response fields, and credential limits.
 
 ## Official and third-party signing
 

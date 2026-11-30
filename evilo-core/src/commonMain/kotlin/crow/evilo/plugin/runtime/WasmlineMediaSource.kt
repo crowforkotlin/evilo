@@ -2,14 +2,31 @@ package crow.evilo.plugin.runtime
 
 import crow.evilo.model.MediaChapter
 import crow.evilo.model.MediaId
+import crow.evilo.model.validateMediaChapterGroup
+import crow.evilo.model.validateMediaItemMetadata
 import crow.evilo.plugin.api.EviloPluginService
+import crow.evilo.plugin.api.HOST_ACCESS_CAPABILITY
+import crow.evilo.plugin.api.HOST_FILTER_CAPABILITY
+import crow.evilo.plugin.api.HOST_INTERACTION_CAPABILITY
+import crow.evilo.plugin.api.HOST_SCOPED_FILTER_CAPABILITY
 import crow.evilo.plugin.api.MediaSource
+import crow.evilo.plugin.api.PluginAccessActionKind
+import crow.evilo.plugin.api.PluginAccessState
+import crow.evilo.plugin.api.PluginAccessStatus
 import crow.evilo.plugin.api.PluginDescriptor
+import crow.evilo.plugin.api.PluginFilterScope
 import crow.evilo.plugin.api.PluginJson
 import crow.evilo.plugin.api.PluginOperation
 import crow.evilo.plugin.api.PluginOperationKind
 import crow.evilo.plugin.api.PluginResult
 import crow.evilo.plugin.api.PluginStep
+import crow.evilo.plugin.api.forFilterSurface
+import crow.evilo.plugin.api.resolvePluginFilterOptionDraft
+import crow.evilo.plugin.api.resolvePluginFilters
+import crow.evilo.plugin.api.validatePluginFilterOptionsResult
+import crow.evilo.plugin.api.validatePluginInteractionRequest
+import crow.evilo.plugin.api.validatePluginInteractionResult
+import crow.evilo.plugin.api.validatePluginLabel
 import crow.evilo.plugin.api.SOURCE_API_VERSION
 import crow.evilo.plugin.api.SourceHttpClient
 import crow.evilo.plugin.api.SourceMetadata
@@ -18,6 +35,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal class WasmlineMediaSource(
     override val descriptor: PluginDescriptor,
@@ -31,40 +49,28 @@ internal class WasmlineMediaSource(
     private var closed = false
     private val metadata = SourceMetadata(descriptor.id, descriptor.name, descriptor.languages.first(), descriptor.version, SOURCE_API_VERSION)
 
-    override suspend fun execute(operation: PluginOperation): PluginResult = executeSnapshot(operation.copy(
-        filters = operation.filters.mapValues { (_, value) -> value.copy(choiceIds = value.choiceIds.toList()) }.toMap(),
-        credentialRefs = operation.credentialRefs.toMap(), extensions = operation.extensions.toMap(),
-    ))
+    override suspend fun execute(operation: PluginOperation): PluginResult {
+        val snapshot = operation.copy(
+            filters = operation.filters.mapValues { (_, value) -> value.copy(choiceIds = value.choiceIds.toList()) },
+            credentialRefs = operation.credentialRefs.toMap(), extensions = operation.extensions.toMap(),
+            interaction = operation.interaction?.let { interaction ->
+                interaction.copy(submission = interaction.submission?.let { submission ->
+                    submission.copy(values = submission.values.mapValues { (_, value) -> value.copy(choiceIds = value.choiceIds.toList()) })
+                })
+            },
+        )
+        return when (snapshot.operation) {
+            PluginOperationKind.FILTER_OPTIONS, PluginOperationKind.INTERACTION ->
+                withTimeoutOrNull(30_000L) { executeSnapshot(snapshot) } ?: error("Plugin options or interaction request timed out.")
+            else -> executeSnapshot(snapshot)
+        }
+    }
 
-    private suspend fun executeSnapshot(operation: PluginOperation): PluginResult {
-        require(operation.kind in descriptor.kinds && operation.page > 0 && operation.query.length <= 4096) { "Invalid media operation." }
-        operation.item?.let { requireId(it.id, operation); requireAccessIds(it.accessRequirements) }
-        operation.chapter?.let { requireId(it.itemId, operation) }
-        require(operation.operation !in setOf(PluginOperationKind.DETAILS, PluginOperationKind.CHAPTERS) || operation.item != null) { "An item is required." }
-        require(operation.operation != PluginOperationKind.CONTENT || operation.chapter != null) { "A chapter is required." }
-        require(descriptor.protocol.incompatibility(host) == null) { "Plugin protocol is not supported by this host." }
-        require(operation.filters.isEmpty() || crow.evilo.plugin.api.HOST_FILTER_CAPABILITY in host.capabilities) { "Host filter support is unavailable." }
-        val filters = if (crow.evilo.plugin.api.HOST_FILTER_CAPABILITY in host.capabilities)
-            crow.evilo.plugin.api.resolvePluginFilters(descriptor.configuration, operation.filters, crow.evilo.plugin.api.PluginFilterScope.PROVIDER)
-            else emptyMap()
-        require(operation.filters.keys.all { id -> descriptor.configuration.groups.flatMap { it.fields }.any {
-            it.id == id && it.scope == crow.evilo.plugin.api.PluginFilterScope.PROVIDER
-        } }) { "Only provider-scoped filters may cross the plugin bridge." }
-        require(operation.credentialRefs.isEmpty() || crow.evilo.plugin.api.HOST_ACCESS_CAPABILITY in host.capabilities) { "Host session credentials are unavailable." }
-        if (operation.credentialRefs.isNotEmpty()) requireNotNull(credentials).validateReferences(operation.credentialRefs)
-        val requiredAccess = descriptor.configuration.access.filter { it.required }.map { it.id }.toSet() +
-            if (operation.operation in setOf(PluginOperationKind.DETAILS, PluginOperationKind.CHAPTERS, PluginOperationKind.CONTENT))
-                operation.item?.accessRequirements.orEmpty() else emptySet()
-        val missingAccess = requiredAccess - operation.credentialRefs.keys
-        if (missingAccess.isNotEmpty()) return PluginResult(access = missingAccess.map { id ->
-            val requirement = descriptor.configuration.access.first { it.id == id }
-            val action = descriptor.configuration.actions.firstOrNull { it.id == requirement.actionId }
-            crow.evilo.plugin.api.PluginAccessState(id,
-                if (action?.kind == crow.evilo.plugin.api.PluginAccessActionKind.SESSION_TOKEN) crow.evilo.plugin.api.PluginAccessStatus.MISSING
-                    else crow.evilo.plugin.api.PluginAccessStatus.UNSUPPORTED,
-                actionId = requirement.actionId)
-        })
-        val operationJson = PluginJson.encodeToString(operation.copy(filters = filters, credentialRefs = operation.credentialRefs.toMap()))
+    private suspend fun executeSnapshot(input: PluginOperation): PluginResult {
+        val operation = validateOperation(input)
+        val auxiliary = operation.operation == PluginOperationKind.FILTER_OPTIONS || operation.operation == PluginOperationKind.INTERACTION
+        if (!auxiliary) missingAccess(operation).takeIf { it.isNotEmpty() }?.let { return PluginResult(access = it) }
+        val operationJson = PluginJson.encodeToString(operation)
         require(operationJson.encodeToByteArray().size <= 256 * 1024) { "Media operation is too large." }
         val chapters = mutableListOf<MediaChapter>()
         var step = call { service.start(operationJson) }
@@ -72,7 +78,8 @@ internal class WasmlineMediaSource(
         while (true) {
             currentCoroutineContext().ensureActive()
             step.batch?.let { batch ->
-                require(operation.operation == PluginOperationKind.CHAPTERS && batch.items.isEmpty() && batch.details == null && batch.content == null) {
+                require(operation.operation == PluginOperationKind.CHAPTERS && batch.items.isEmpty() && batch.details == null && batch.content == null &&
+                    batch.filterOptions == null && batch.interaction == null) {
                     "Only chapter operations may return intermediate chapter batches."
                 }
                 chapters += checkedChapters(batch.chapters, operation)
@@ -81,20 +88,82 @@ internal class WasmlineMediaSource(
             step.result?.let { result ->
                 val completed = if (operation.operation == PluginOperationKind.CHAPTERS) result.copy(chapters = chapters + result.chapters) else result
                 validateResult(completed, operation)
-                completed.access.filter { it.status == crow.evilo.plugin.api.PluginAccessStatus.EXPIRED }.forEach { state ->
-                    operation.credentialRefs[state.requirementId]?.let { credentials?.revoke(it) }
-                }
+                currentCoroutineContext().ensureActive()
                 return completed
             }
-            require(++requests <= 512 && step.context.encodeToByteArray().size <= 128 * 1024) { "Plugin continuation limit exceeded." }
+            require(++requests <= (if (auxiliary) 8 else 512) && step.context.encodeToByteArray().size <= 128 * 1024) {
+                "Plugin continuation limit exceeded."
+            }
             val request = requireNotNull(step.request)
+            if (operation.operation == PluginOperationKind.FILTER_OPTIONS ||
+                operation.operation == PluginOperationKind.INTERACTION && operation.interaction?.submission == null) {
+                require(request.method == "GET" && request.body == null) { "Loading plugin pages or options only supports GET." }
+            }
             val response = if (request.accessRequirementId != null) {
-                require(crow.evilo.plugin.api.HOST_ACCESS_CAPABILITY in host.capabilities) { "Host session credentials are unavailable." }
+                require(supports(HOST_ACCESS_CAPABILITY)) { "Host session credentials are unavailable." }
                 requireNotNull(http as? crow.evilo.network.ktor.PluginHttpClient) { "Credential mediation requires the host HTTP client." }
                     .executeWithCredentials(metadata, request, requireNotNull(credentials), operation.credentialRefs)
             } else http.execute(metadata, request)
             currentCoroutineContext().ensureActive()
             step = call { service.resume(operationJson, step.context, PluginJson.encodeToString(response)) }
+        }
+    }
+
+    private fun supports(capability: String): Boolean = capability in host.capabilities &&
+        (capability in descriptor.protocol.requiredCapabilities || capability in descriptor.protocol.optionalCapabilities)
+
+    private fun validateOperation(operation: PluginOperation): PluginOperation {
+        require(operation.kind in descriptor.kinds && operation.page > 0 && operation.query.length <= 4096) { "Invalid media operation." }
+        require(descriptor.protocol.incompatibility(host) == null) { "Plugin protocol is not supported by this host." }
+        val kind = operation.operation
+        operation.item?.let { requireId(it.id, operation); requireAccessIds(it.accessRequirements) }
+        operation.chapter?.let { requireId(it.itemId, operation) }
+        require(kind !in setOf(PluginOperationKind.DETAILS, PluginOperationKind.CHAPTERS) || operation.item != null) { "An item is required." }
+        require(kind != PluginOperationKind.CONTENT || operation.chapter != null) { "A chapter is required." }
+        require((kind == PluginOperationKind.INTERACTION) == (operation.interaction != null) &&
+            (kind == PluginOperationKind.FILTER_OPTIONS) == (operation.filterOptionQuery != null)) { "Invalid auxiliary operation payload." }
+        if (operation.interaction != null || operation.filterOptionQuery != null)
+            require(operation.extensions.isEmpty()) { "Auxiliary operations do not take extension data." }
+        require(operation.filterSurface == null || supports(HOST_SCOPED_FILTER_CAPABILITY)) { "Scoped filters were not negotiated." }
+        val declared = descriptor.configuration
+        val configuration = declared.forFilterSurface(operation.filterSurface)
+        val filtersAvailable = supports(HOST_FILTER_CAPABILITY)
+        require(operation.filters.isEmpty() || filtersAvailable && operation.filters.keys.all { id ->
+            configuration.groups.any { group -> group.fields.any { it.id == id && it.scope == PluginFilterScope.PROVIDER } }
+        }) { "Unknown or non-provider filter in the plugin request." }
+        val filters = when (kind) {
+            PluginOperationKind.INTERACTION -> {
+                require(supports(HOST_INTERACTION_CAPABILITY) && operation.filters.isEmpty() && operation.filterSurface == null &&
+                    operation.item == null && operation.chapter == null && operation.page == 1 && operation.query.isEmpty()) { "Invalid plugin interaction operation." }
+                val interaction = checkNotNull(operation.interaction)
+                validatePluginInteractionRequest(configuration, interaction)
+                interaction.workId?.let { requireId(it, operation) }
+                emptyMap()
+            }
+            PluginOperationKind.FILTER_OPTIONS -> {
+                require(filtersAvailable && operation.filterSurface != null && operation.item == null && operation.chapter == null &&
+                    operation.page == 1 && operation.query.isEmpty()) { "Invalid plugin filter options operation." }
+                resolvePluginFilterOptionDraft(configuration, checkNotNull(operation.filterOptionQuery), operation.filters)
+            }
+            else -> if (filtersAvailable) resolvePluginFilters(configuration, operation.filters, PluginFilterScope.PROVIDER) else emptyMap()
+        }
+        require(operation.credentialRefs.isEmpty() || supports(HOST_ACCESS_CAPABILITY)) { "Host session credentials are unavailable." }
+        if (operation.credentialRefs.isNotEmpty()) requireNotNull(credentials).validateReferences(operation.credentialRefs)
+        return operation.copy(filters = filters)
+    }
+
+    private fun missingAccess(operation: PluginOperation): List<PluginAccessState> {
+        val configuration = descriptor.configuration
+        val required = configuration.access.filter { it.required }.map { it.id }.toSet() +
+            if (operation.operation in setOf(PluginOperationKind.DETAILS, PluginOperationKind.CHAPTERS, PluginOperationKind.CONTENT))
+                operation.item?.accessRequirements.orEmpty() else emptySet()
+        return (required - operation.credentialRefs.keys).map { id ->
+            val requirement = configuration.access.first { it.id == id }
+            val action = configuration.actions.firstOrNull { it.id == requirement.actionId }
+            PluginAccessState(id, when {
+                action?.kind == PluginAccessActionKind.SESSION_TOKEN && supports(HOST_ACCESS_CAPABILITY) -> PluginAccessStatus.MISSING
+                else -> PluginAccessStatus.UNSUPPORTED
+            }, actionId = requirement.actionId)
         }
     }
 
@@ -113,8 +182,37 @@ internal class WasmlineMediaSource(
     }
 
     private fun validateResult(result: PluginResult, operation: PluginOperation) {
+        val mediaEmpty = result.items.isEmpty() && result.details == null && result.chapters.isEmpty() && result.content == null
+        when (operation.operation) {
+            PluginOperationKind.FILTER_OPTIONS, PluginOperationKind.INTERACTION -> {
+                require(mediaEmpty && result.access.isEmpty() && result.extensions.isEmpty() && !result.hasNextPage) {
+                    "Auxiliary results cannot include media, access states, or extension data."
+                }
+                if (operation.operation == PluginOperationKind.FILTER_OPTIONS) {
+                    require(result.interaction == null) { "Unexpected interaction result." }
+                    val query = checkNotNull(operation.filterOptionQuery)
+                    validatePluginFilterOptionsResult(query, operation.filters[query.fieldId]?.choiceIds.orEmpty(),
+                        requireNotNull(result.filterOptions) { "Missing filter options." })
+                } else {
+                    require(result.filterOptions == null) { "Unexpected filter options result." }
+                    val interaction = requireNotNull(result.interaction) { "Missing interaction result." }
+                    validatePluginInteractionResult(interaction)
+                    require(operation.interaction?.submission != null || interaction.completion == null ||
+                        interaction.completion?.effect == crow.evilo.plugin.api.PluginInteractionEffect.NONE) {
+                        "Opening a plugin page cannot request a media refresh."
+                    }
+                }
+                return
+            }
+            else -> require(result.filterOptions == null && result.interaction == null) { "Unexpected auxiliary plugin result." }
+        }
         require(result.items.size <= 512 && result.items.distinctBy { it.id }.size == result.items.size) { "Invalid catalog result count or duplicate IDs." }
-        result.items.forEach { requireId(it.id, operation); requireAccessIds(it.accessRequirements); require(it.title.isNotBlank() && it.title.length <= 512) { "Invalid media title." } }
+        result.items.forEach {
+            requireId(it.id, operation)
+            requireAccessIds(it.accessRequirements)
+            require(it.title.isNotBlank() && it.title.length <= 512) { "Invalid media title." }
+            validateMediaItemMetadata(it)
+        }
         require(result.access.size <= 16 && result.access.distinctBy { it.requirementId }.size == result.access.size) { "Invalid access state count." }
         result.access.forEach { state ->
             requireAccessIds(setOf(state.requirementId))
@@ -124,6 +222,7 @@ internal class WasmlineMediaSource(
         result.details?.let {
             requireAccessIds(it.accessRequirements)
             require(it.id == operation.item?.id && it.title.isNotBlank() && it.title.length <= 512) { "Details must preserve the requested media ID." }
+            validateMediaItemMetadata(it)
         }
         checkedChapters(result.chapters, operation)
         require(result.chapters.size <= 20_000 && result.chapters.distinctBy { it.id }.size == result.chapters.size) { "Invalid chapter count or duplicate IDs." }
@@ -131,13 +230,13 @@ internal class WasmlineMediaSource(
             require(content.images.size <= 2000 && content.images.map { it.index } == content.images.indices.toList()) { "Image pages must be contiguous and ordered from zero." }
             require(content.streams.size <= 32 && (content.text?.length ?: 0) <= 2 * 1024 * 1024) { "Media content exceeds its limits." }
         }
-        if (result.access.any { it.status != crow.evilo.plugin.api.PluginAccessStatus.READY } &&
-            result.items.isEmpty() && result.details == null && result.chapters.isEmpty() && result.content == null) return
+        if (result.access.any { it.status != PluginAccessStatus.READY } && mediaEmpty) return
         when (operation.operation) {
             PluginOperationKind.SEARCH -> require(result.details == null && result.chapters.isEmpty() && result.content == null)
             PluginOperationKind.DETAILS -> require(result.details != null && result.items.isEmpty() && result.chapters.isEmpty() && result.content == null)
             PluginOperationKind.CHAPTERS -> require(result.items.isEmpty() && result.details == null && result.content == null)
             PluginOperationKind.CONTENT -> require(result.content != null && result.items.isEmpty() && result.details == null && result.chapters.isEmpty())
+            PluginOperationKind.FILTER_OPTIONS, PluginOperationKind.INTERACTION -> error("Expected a media operation.")
         }
     }
 
@@ -145,6 +244,7 @@ internal class WasmlineMediaSource(
         it.forEach { chapter ->
             require(chapter.itemId == operation.item?.id && chapter.id.isNotBlank() && chapter.id.length <= 512 &&
                 chapter.title.isNotBlank() && chapter.title.length <= 512) { "Chapters must preserve their requested media ID." }
+            validateMediaChapterGroup(chapter)
         }
     }
 

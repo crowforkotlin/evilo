@@ -74,6 +74,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import crow.evilo.app.resources.*
 import crow.evilo.search.SearchHistoryScope
 import crow.evilo.model.MediaItem
+import crow.evilo.model.MediaMetadataLimits
+import crow.evilo.model.isMediaMetadataText
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -95,19 +97,32 @@ import org.jetbrains.compose.resources.stringResource
 internal enum class MediaCatalogSort { SOURCE, TITLE_ASCENDING, TITLE_DESCENDING }
 
 internal enum class MediaDetailField { STATUS, ALIAS, UPDATED, POPULARITY, REGION, CATEGORY, ACCESS, LATEST_CHAPTER }
-internal data class MediaDetailMetadata(val field: MediaDetailField, val value: String)
 
-/** Only keys actually emitted by the inspected provider parsers are presentation data.
- * Never render the extension map: origins, group snapshots, account flags and URLs
- * are operation context, not work information. Numeric status codes stay hidden.
- */
+/** An explicit custom entry uses [customLabel] instead of a localized [field]. */
+internal data class MediaDetailMetadata(val field: MediaDetailField?, val value: String, val customLabel: String? = null) {
+    init { require((field == null) != (customLabel == null)) }
+}
+
+// Omit common URL/credential spellings; this does not establish that plugin text contains no secrets.
+private val detailAddressOrCredential = Regex(
+    "(?:[a-z][a-z0-9+.-]*://|www\\.|(?:token|secret|authorization|cookie|password)\\s*[:=])",
+    RegexOption.IGNORE_CASE,
+)
+private val detailAliasWhitespace = Regex("\\s+")
+private val legacyDetailDate = Regex("\\d{4}-\\d{2}-\\d{2}(?:[T ]\\d{2}:\\d{2}(?::\\d{2})?(?:\\.\\d+)?(?:Z|[+-]\\d{2}:?\\d{2})?)?")
+
+/** Usable typed values take precedence per field. Legacy fallback only reads known presentation keys. */
 internal fun mediaDetailMetadata(item: MediaItem): List<MediaDetailMetadata> {
-    val privateOrAddress = Regex("(?i)(?:[a-z][a-z0-9+.-]*://|www\\.|(?:token|secret|authorization|cookie|password)\\s*[:=])")
-    val text: (String?) -> String? = { value -> value?.trim()?.takeIf {
+    fun typedText(value: String?, maxLength: Int = MediaMetadataLimits.TEXT_LENGTH): String? = value?.takeIf {
+        isMediaMetadataText(it, maxLength) && !it.contains(detailAddressOrCredential)
+    }?.trim()
+
+    fun legacyText(value: String?): String? = value?.trim()?.takeIf {
         it.isNotEmpty() && it.length <= 512 && it.none { c -> c < ' ' || c == '\u007f' } &&
-            !it.contains(privateOrAddress)
-    } }
-    fun named(raw: String?): String? {
+            !it.contains(detailAddressOrCredential)
+    }
+
+    fun legacyName(raw: String?): String? {
         if (raw == null) return null
         val json = try { Json.parseToJsonElement(raw) } catch (_: IllegalArgumentException) { null }
         val value = when (json) {
@@ -115,12 +130,15 @@ internal fun mediaDetailMetadata(item: MediaItem): List<MediaDetailMetadata> {
             is JsonPrimitive -> json.contentOrNull
             else -> if (json == null && raw.trim().firstOrNull() !in listOf('{', '[', '"')) raw else null
         }
-        return text(value)?.takeUnless { it.toDoubleOrNull() != null || it in setOf("null", "true", "false") }
+        return legacyText(value)?.takeUnless { it.toDoubleOrNull() != null || it in setOf("null", "true", "false") }
     }
-    fun aliasIdentity(value: String) = value.trim().replace(Regex("\\s+"), " ").lowercase()
+
+    fun aliasIdentity(value: String) = value.trim().replace(detailAliasWhitespace, " ").lowercase()
     val seenAliases = mutableSetOf(aliasIdentity(item.title))
-    fun aliases(raw: String?): List<String> {
-        if (raw == null || raw.length > 8192 || raw.contains(privateOrAddress)) return emptyList()
+    val typedAliases = item.aliases.take(MediaMetadataLimits.ALIAS_COUNT).mapNotNull { typedText(it) }
+        .filter { seenAliases.add(aliasIdentity(it)) }
+    fun legacyAliases(raw: String?): List<String> {
+        if (raw == null || raw.length > 8192 || raw.contains(detailAddressOrCredential)) return emptyList()
         val json = try { Json.parseToJsonElement(raw) } catch (_: IllegalArgumentException) { null }
         val values = when (json) {
             is kotlinx.serialization.json.JsonArray -> json.mapNotNull { (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.contentOrNull }
@@ -129,25 +147,42 @@ internal fun mediaDetailMetadata(item: MediaItem): List<MediaDetailMetadata> {
         }
         val splitValues = if (json is kotlinx.serialization.json.JsonArray) values
             else values.flatMap { it.split(',', '，', ';', '；', '|', '、', '\n', '\r') }
-        return splitValues.mapNotNull(text).filter { seenAliases.add(aliasIdentity(it)) }.take(32)
+        return splitValues.mapNotNull(::legacyText).filter { seenAliases.add(aliasIdentity(it)) }.take(32)
     }
+
     return buildList {
-        for (prefix in listOf("copymanga", "hotmanga")) {
-            fun addField(field: MediaDetailField, value: String?) {
-                if (value != null && none { it.field == field }) add(MediaDetailMetadata(field, value))
-            }
-            fun value(key: String) = item.extensions["$prefix.$key"]
-            addField(MediaDetailField.STATUS, named(value("status")))
-            aliases(value("alias")).forEach { alias -> add(MediaDetailMetadata(MediaDetailField.ALIAS, alias)) }
-            addField(MediaDetailField.UPDATED, text(value("datetime_updated"))?.takeIf {
-                Regex("\\d{4}-\\d{2}-\\d{2}(?:[T ]\\d{2}:\\d{2}(?::\\d{2})?(?:\\.\\d+)?(?:Z|[+-]\\d{2}:?\\d{2})?)?").matches(it)
-            })
-            addField(MediaDetailField.POPULARITY, value("popular")?.toLongOrNull()?.takeIf { it >= 0 }?.toString())
-            addField(MediaDetailField.REGION, named(value("region")))
-            addField(MediaDetailField.CATEGORY, named(value("reclass")))
-            addField(MediaDetailField.ACCESS, named(value("free_type")))
-            addField(MediaDetailField.LATEST_CHAPTER, text(value("last_chapter_name")) ?: named(value("last_chapter")))
+        fun addField(field: MediaDetailField, value: () -> String?) {
+            if (none { it.field == field }) value()?.let { add(MediaDetailMetadata(field, it)) }
         }
+        addField(MediaDetailField.STATUS) { typedText(item.status) }
+        typedAliases.forEach { add(MediaDetailMetadata(MediaDetailField.ALIAS, it)) }
+        addField(MediaDetailField.UPDATED) { item.updatedAt?.toString() }
+        addField(MediaDetailField.POPULARITY) { item.popularity?.takeIf { it >= 0 }?.toString() }
+        addField(MediaDetailField.REGION) { typedText(item.region) }
+        addField(MediaDetailField.CATEGORY) { typedText(item.category) }
+        addField(MediaDetailField.ACCESS) { typedText(item.accessLabel) }
+        addField(MediaDetailField.LATEST_CHAPTER) { typedText(item.latestChapterTitle) }
+
+        for (prefix in listOf("copymanga", "hotmanga")) {
+            fun value(key: String) = item.extensions["$prefix.$key"]
+            addField(MediaDetailField.STATUS) { legacyName(value("status")) }
+            if (typedAliases.isEmpty()) {
+                legacyAliases(value("alias")).forEach { add(MediaDetailMetadata(MediaDetailField.ALIAS, it)) }
+            }
+            addField(MediaDetailField.UPDATED) { legacyText(value("datetime_updated"))?.takeIf(legacyDetailDate::matches) }
+            addField(MediaDetailField.POPULARITY) { value("popular")?.toLongOrNull()?.takeIf { it >= 0 }?.toString() }
+            addField(MediaDetailField.REGION) { legacyName(value("region")) }
+            addField(MediaDetailField.CATEGORY) { legacyName(value("reclass")) }
+            addField(MediaDetailField.ACCESS) { legacyName(value("free_type")) }
+            addField(MediaDetailField.LATEST_CHAPTER) { legacyText(value("last_chapter_name")) ?: legacyName(value("last_chapter")) }
+        }
+
+        addAll(item.customMetadata.take(MediaMetadataLimits.CUSTOM_ENTRY_COUNT).mapNotNull { entry ->
+            val label = typedText(entry.label, MediaMetadataLimits.CUSTOM_LABEL_LENGTH) ?: return@mapNotNull null
+            val value = typedText(entry.value, MediaMetadataLimits.CUSTOM_VALUE_LENGTH) ?: return@mapNotNull null
+            if ("$label: $value".contains(detailAddressOrCredential)) return@mapNotNull null
+            MediaDetailMetadata(field = null, value = value, customLabel = label)
+        }.distinct())
     }
 }
 
@@ -294,7 +329,10 @@ internal fun MediaDetailMetadataCapsules(metadata: List<MediaDetailMetadata>, ch
     FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(EviloSpacing.Small),
         verticalArrangement = Arrangement.spacedBy(EviloSpacing.Small)) {
         metadata.forEach { entry ->
-            key(entry) { MediaDetailMetadataCapsule("${mediaDetailFieldLabel(entry.field)}: ${entry.value}", entry, settled) }
+            key(entry) {
+                val label = entry.customLabel ?: mediaDetailFieldLabel(checkNotNull(entry.field))
+                MediaDetailMetadataCapsule("$label: ${entry.value}", entry, settled)
+            }
         }
         chapterCount?.let { key("chapter-count") { MediaDetailMetadataCapsule(it, "chapter-count", settled) } }
     }

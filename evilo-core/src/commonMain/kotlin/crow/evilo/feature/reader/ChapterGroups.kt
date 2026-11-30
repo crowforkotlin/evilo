@@ -1,15 +1,17 @@
 package crow.evilo.feature.reader
 
 import crow.evilo.model.MediaChapter
+import crow.evilo.model.isMediaMetadataText
 
-/** Optional host convention over the existing SDK extensions map; no protocol change is required. */
+/** Legacy extension keys for sources that do not supply [MediaChapter.group]. */
 const val CHAPTER_GROUP_ID_EXTENSION = "chapter.group.id"
 const val CHAPTER_GROUP_NAME_EXTENSION = "chapter.group.name"
 
 private const val MAX_CHAPTER_GROUPS = 64
 private const val MAX_GROUP_FIELD_LENGTH = 512
+private const val PORTABLE_GROUP_NAMESPACE = "chapter.group"
 private const val GROUP_PATH_WORD_SUFFIX = ".group_path_word"
-// Extension namespaces cannot contain angle brackets, so a source cannot impersonate this choice.
+// Neither the portable nor a legacy extension namespace matches this host choice.
 private val UNGROUPED_CHAPTERS = ChapterGroupId("<host>", "ungrouped")
 
 /** The metadata namespace prevents unrelated extension conventions from merging identifiers. */
@@ -35,8 +37,8 @@ data class ChapterGroups(val entries: List<ChapterEntry>, val groups: List<Chapt
 }
 
 /**
- * Projects portable chapter.group.* fields, or one unambiguous namespaced group_path_word /
- * group_name pair from the existing SDK extension map. No provider IDs or group labels are special.
+ * Prefers [MediaChapter.group], then legacy chapter.group.* fields, then one unambiguous namespaced
+ * group_path_word / group_name pair. The typed group and chapter.group.* share a namespace.
  * Titles, numbers, URLs and work-level discovery snapshots never imply chapter membership.
  * Missing/invalid/ambiguous/excess identifiers remain reachable under Ungrouped; repeated identifiers
  * combine rows without sorting or deduplicating source chapter identities.
@@ -44,7 +46,7 @@ data class ChapterGroups(val entries: List<ChapterEntry>, val groups: List<Chapt
 fun chapterGroups(chapters: List<MediaChapter>): ChapterGroups {
     val groups = linkedMapOf<ChapterGroupId, GroupAccumulator>()
     val entries = chapters.mapIndexed { sourceIndex, chapter ->
-        val metadata = chapterGroupMetadata(chapter.extensions)
+        val metadata = chapterGroupMetadata(chapter)
         val id = metadata?.id?.takeIf { it in groups || groups.size < MAX_CHAPTER_GROUPS }
         if (metadata != null && id != null) {
             val group = groups.getOrPut(id) { GroupAccumulator(metadata.name) }
@@ -76,9 +78,17 @@ fun chapterAdjacentIndex(chapters: List<MediaChapter>, currentIndex: Int, delta:
 
 private data class ChapterGroupMetadata(val id: ChapterGroupId, val name: String?, val title: String? = null)
 
-private fun chapterGroupMetadata(extensions: Map<String, String>): ChapterGroupMetadata? {
+private fun chapterGroupMetadata(chapter: MediaChapter): ChapterGroupMetadata? {
+    val group = chapter.group
+    if (group != null && isMediaMetadataText(group.id)) {
+        return ChapterGroupMetadata(
+            ChapterGroupId(PORTABLE_GROUP_NAMESPACE, group.id.trim()),
+            group.name?.takeIf { isMediaMetadataText(it) }?.trim(),
+        )
+    }
+    val extensions = chapter.extensions
     boundedGroupField(extensions[CHAPTER_GROUP_ID_EXTENSION])?.let { id ->
-        return ChapterGroupMetadata(ChapterGroupId("chapter.group", id),
+        return ChapterGroupMetadata(ChapterGroupId(PORTABLE_GROUP_NAMESPACE, id),
             boundedGroupField(extensions[CHAPTER_GROUP_NAME_EXTENSION]))
     }
     var candidate: ChapterGroupMetadata? = null

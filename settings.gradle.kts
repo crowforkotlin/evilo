@@ -28,6 +28,7 @@ rootProject.name = "evilo-root"
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
 providers.gradleProperty("wasmline.localPath").orNull?.let { includeBuild(it) }
+providers.gradleProperty("evilo.sdkPath").orNull?.let { includeBuild(it) }
 
 dependencyResolutionManagement {
     repositories {

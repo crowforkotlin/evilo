@@ -107,7 +107,7 @@ internal fun ReaderScreen(state: MediaBrowserState, session: MediaSourceSession,
     settings: ReaderSettings, onChapter: (Int) -> Unit, onBack: () -> Unit, onClose: () -> Unit,
     onSettings: () -> Unit, onPluginDetails: (() -> Unit)?, onRetry: () -> Unit,
     installationKey: String = "", onAccess: () -> Unit = {}, guideSession: ReaderGuideSession? = null,
-    guideEnabled: Boolean = true) {
+    guideEnabled: Boolean = true, onAccessInteraction: (String, String) -> Unit = { _, _ -> }) {
     val index = state.chapterIndex ?: return
     val chapter = state.chapters.getOrNull(index) ?: return
     val imageSettingsStore = koinInject<ImageSettingsStore>()
@@ -335,7 +335,8 @@ internal fun ReaderScreen(state: MediaBrowserState, session: MediaSourceSession,
             }
             }
             if (state.access.isNotEmpty()) PluginAccessNotice(state, session.pluginConfiguration, onAccess,
-                Modifier.align(Alignment.Center).widthIn(max = EviloLayout.PageStateMaxWidth).padding(EviloSpacing.Large))
+                Modifier.align(Alignment.Center).widthIn(max = EviloLayout.PageStateMaxWidth).padding(EviloSpacing.Large),
+                onInteraction = onAccessInteraction)
             if (experience.storageError && !experience.guide.needsGuide()) Surface(
                 Modifier.align(Alignment.Center).widthIn(max = EviloLayout.PageStateMaxWidth),
                 shape = MaterialTheme.shapes.medium, color = scheme.errorContainer) {

@@ -196,7 +196,7 @@ class PluginStorageSession internal constructor(
     private var active = false
     private var staged = MemoryKeyValueStore()
 
-    suspend fun <T> transaction(block: suspend () -> T): T = operations.withLock {
+    suspend fun <T> transaction(shouldCommit: (T) -> Boolean = { true }, block: suspend () -> T): T = operations.withLock {
         val initial = dataStore.data.first().pluginValues[storageKey] ?: PluginValues()
         lock.withLock {
             check(!active) { "A plugin storage transaction is already active." }
@@ -206,6 +206,7 @@ class PluginStorageSession internal constructor(
         try {
             val result = block()
             currentCoroutineContext().ensureActive()
+            if (!shouldCommit(result)) return@withLock result
             val entries = lock.withLock { staged.snapshot(namespace) }
             if (entries != initial.entries) {
                 // Once commit starts, retain the operation mutex until DataStore acknowledges the write.

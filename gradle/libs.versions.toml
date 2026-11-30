@@ -24,7 +24,7 @@ room3 = "3.1.0-alpha03"
 sqlite = "2.8.0-alpha03"
 sqlite-wasm = "3.54.1-build1"
 wasmline = "1.0.0-beta1"
-evilo-plugin-sdk = "2.0.1"
+evilo-plugin-sdk = "2.1.0"
 
 [libraries]
 aboutlibraries-core = { module = "com.mikepenz:aboutlibraries-core", version.ref = "aboutlibraries" }

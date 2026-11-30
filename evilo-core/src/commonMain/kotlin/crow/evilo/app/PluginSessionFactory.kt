@@ -5,9 +5,16 @@ import crow.evilo.plugin.catalog.CatalogPlugin
 import crow.evilo.plugin.catalog.PluginRelease
 import crow.evilo.plugin.catalog.publisherStorageKey
 import crow.evilo.plugin.catalog.releaseVerificationKeys
+import crow.evilo.plugin.api.HOST_ACCESS_CAPABILITY
+import crow.evilo.plugin.api.HOST_FILTER_CAPABILITY
+import crow.evilo.plugin.api.HOST_INTERACTION_CAPABILITY
+import crow.evilo.plugin.api.HOST_SCOPED_FILTER_CAPABILITY
 import crow.evilo.plugin.api.HostDescriptor
 import crow.evilo.plugin.api.MediaSource
 import crow.evilo.plugin.api.PluginDescriptor
+import crow.evilo.plugin.api.PluginOperation
+import crow.evilo.plugin.api.PluginOperationKind
+import crow.evilo.plugin.api.PluginResult
 import crow.evilo.network.ktor.BoundedHttpTransport
 import crow.evilo.network.ktor.PackageNetworkPolicy
 import crow.evilo.network.ktor.PluginHttpClient
@@ -123,15 +130,21 @@ private class PluginMediaSession(
 ) : crow.evilo.feature.reader.ConfigurableMediaSourceSession {
     override val configuration: crow.evilo.plugin.api.PluginConfiguration
         get() = source.descriptor.configuration.let { declared ->
-            val executableGroups = declared.groups.mapNotNull { group ->
-                group.copy(fields = group.fields.filter { field ->
-                    field.control != crow.evilo.plugin.api.PluginFilterControl.UNKNOWN &&
-                        (field.scope != crow.evilo.plugin.api.PluginFilterScope.LOCAL || field.localMetadataKey != null)
-                }).takeIf { it.fields.isNotEmpty() }
-            }
-            declared.copy(groups = executableGroups.takeIf { crow.evilo.plugin.api.HOST_FILTER_CAPABILITY in host.capabilities }.orEmpty(),
-                actions = declared.actions.map { action -> if (crow.evilo.plugin.api.HOST_ACCESS_CAPABILITY in host.capabilities) action
-                    else action.copy(kind = crow.evilo.plugin.api.PluginAccessActionKind.UNSUPPORTED, grants = emptyList()) })
+            fun executableGroup(group: crow.evilo.plugin.api.PluginFilterGroup) = group.copy(fields = group.fields.filter { field ->
+                field.control != crow.evilo.plugin.api.PluginFilterControl.UNKNOWN &&
+                    (field.scope != crow.evilo.plugin.api.PluginFilterScope.LOCAL || field.localMetadataKey != null)
+            }).takeIf { it.fields.isNotEmpty() }
+            val supportsFilters = HOST_FILTER_CAPABILITY in host.capabilities
+            val supportsInteraction = HOST_INTERACTION_CAPABILITY in host.capabilities
+            declared.copy(
+                groups = if (supportsFilters) declared.groups.mapNotNull(::executableGroup) else emptyList(),
+                scopedGroups = if (supportsFilters && HOST_SCOPED_FILTER_CAPABILITY in host.capabilities)
+                    declared.scopedGroups.mapNotNull { scoped -> executableGroup(scoped.group)?.let { scoped.copy(group = it) } } else emptyList(),
+                entries = if (supportsInteraction) declared.entries else emptyList(),
+                access = if (supportsInteraction) declared.access else declared.access.map { it.copy(interactionEntryId = null) },
+                actions = declared.actions.map { action -> if (HOST_ACCESS_CAPABILITY in host.capabilities) action
+                    else action.copy(kind = crow.evilo.plugin.api.PluginAccessActionKind.UNSUPPORTED, grants = emptyList()) },
+            )
         }
 
     override fun grantCredential(actionId: String, accountId: String, secret: String): crow.evilo.plugin.api.PluginCredentialReference {
@@ -189,7 +202,15 @@ private class PluginMediaSession(
 }
 
 private class BackgroundMediaSource(private val delegate: MediaSource, private val store: PluginStorageSession) : MediaSource by delegate {
-    override suspend fun execute(operation: crow.evilo.plugin.api.PluginOperation): crow.evilo.plugin.api.PluginResult =
-        withContext(Dispatchers.Default) { store.transaction { delegate.execute(operation) } }
+    override suspend fun execute(operation: PluginOperation): PluginResult = withContext(Dispatchers.Default) {
+        // Loading options and displaying form pages cannot commit plugin preferences.
+        store.transaction<PluginResult>(shouldCommit = { result ->
+            when (operation.operation) {
+                PluginOperationKind.FILTER_OPTIONS -> false
+                PluginOperationKind.INTERACTION -> operation.interaction?.submission != null && result.interaction?.completion != null
+                else -> true
+            }
+        }) { delegate.execute(operation) }
+    }
     override suspend fun close() = withContext(NonCancellable + Dispatchers.Default) { store.dispose { delegate.close() } }
 }

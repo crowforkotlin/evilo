@@ -156,6 +156,19 @@ class EviloPreferencesRepositoryTest {
     }
 
     @Test
+    fun operationCanReturnAResultWithoutCommittingStagedWrites() = runTest {
+        val dataStore = MemoryDataStore(EviloPreferences())
+        val session = EviloPreferencesRepository(dataStore).pluginSession("one")
+        val returned = session.transaction<String>(shouldCommit = { false }) {
+            session.write("plugin.one", "setting", "staged")
+            assertEquals("staged", session.read("plugin.one", "setting"))
+            "page"
+        }
+        assertEquals("page", returned)
+        assertNull(dataStore.data.first().pluginValues["one"])
+    }
+
+    @Test
     fun cancelledOperationsDoNotCommitAfterNonCancellableGuestCleanup() = runTest {
         val dataStore = MemoryDataStore(EviloPreferences())
         val session = EviloPreferencesRepository(dataStore).pluginSession("one")

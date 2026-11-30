@@ -1,6 +1,7 @@
 package crow.evilo.feature.reader
 
 import crow.evilo.model.MediaChapter
+import crow.evilo.model.MediaChapterGroup
 import crow.evilo.model.MediaId
 import crow.evilo.model.MediaKind
 import kotlin.test.Test
@@ -59,6 +60,36 @@ class ChapterGroupsTest {
         assertEquals(listOf(0), projection.entriesFor(projection.groups.first().id).map { it.sourceIndex })
         assertEquals("Full color: Not metadata", projection.entries.last().displayTitle)
         assertEquals(listOf(1), projection.entriesFor(projection.groups.last().id).map { it.sourceIndex })
+    }
+
+    @Test
+    fun typedGroupsTakePrecedenceAndShareIdsWithLegacyPortableFields() {
+        val typed = chapter("typed", title = "Ignored label: Raw title", extensions = mapOf(
+            CHAPTER_GROUP_ID_EXTENSION to "also-ignored", CHAPTER_GROUP_NAME_EXTENSION to "Ignored portable label",
+            "copymanga.group_path_word" to "ignore", "copymanga.group_name" to "Ignored label", "copymanga.name" to "Raw title",
+        )).copy(group = MediaChapterGroup("edition", "Typed edition"))
+        val chapters = listOf(typed, copyChapter("namespaced", "edition", "Separate", "Namespaced title"),
+            chapter("portable", extensions = mapOf(CHAPTER_GROUP_ID_EXTENSION to "edition")))
+        val projection = chapterGroups(chapters)
+        assertEquals(listOf(ChapterGroupId("chapter.group", "edition"), ChapterGroupId("copymanga", "edition")),
+            projection.groups.map { it.id })
+        assertEquals("Typed edition", projection.groups.first().name)
+        assertEquals(listOf(0, 2), projection.entriesFor(projection.groups.first().id).map { it.sourceIndex })
+        assertEquals(2, chapterAdjacentIndex(chapters, 0, 1))
+        assertEquals(typed.title, projection.entries.first().displayTitle)
+        assertSame(typed, projection.entries.first().chapter)
+    }
+
+    @Test
+    fun unusableTypedIdFallsBackButAnAbsentNameDoesNotBorrowAnExtensionLabel() {
+        val chapters = listOf(
+            copyChapter("legacy-fallback", "legacy", "Legacy edition", "Original").copy(group = MediaChapterGroup(" ")),
+            chapter("id-as-name", extensions = mapOf(CHAPTER_GROUP_NAME_EXTENSION to "Ignored label"))
+                .copy(group = MediaChapterGroup("new-edition")),
+        )
+        val projection = chapterGroups(chapters)
+        assertEquals(listOf("Legacy edition", "new-edition"), projection.groups.map { it.name })
+        assertEquals(listOf("Original", "id-as-name"), projection.entries.map { it.displayTitle })
     }
 
     @Test

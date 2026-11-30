@@ -103,8 +103,8 @@ internal fun MediaCatalog(state: MediaBrowserState, images: SessionImages, histo
     onQuery: (String) -> Unit = {}, onRefresh: () -> Unit = { onSearch(state.query) },
     configuration: PluginConfiguration = PluginConfiguration(),
     onFilters: (Map<String, PluginFilterValue>) -> Unit = {},
-    onCredential: (String, String, String) -> Unit = { _, _, _ -> },
-    onRevoke: (String) -> Unit = {}) {
+    onQueryFilterOptions: PluginFilterOptionLoader? = null,
+    onAccess: () -> Unit = {}, onAccessInteraction: (String, String) -> Unit = { _, _ -> }) {
     val active = LocalEviloPageActive.current
     var sortName by rememberSaveable { mutableStateOf(MediaCatalogSort.SOURCE.name) }
     var author by rememberSaveable { mutableStateOf("") }
@@ -215,9 +215,8 @@ internal fun MediaCatalog(state: MediaBrowserState, images: SessionImages, histo
                 sortName = newSort.name; author = newAuthor; keyword = newKeyword
                 onFilters(values)
             }
-        }, onCredential = onCredential, onDismiss = { filterOpen = false },
-        authorizedRequirements = state.authorizedRequirements, onRevoke = onRevoke, onRetryAccess = onRetry,
-        providerOnly = true)
+        }, onDismiss = { filterOpen = false }, providerOnly = true,
+        onQueryOptions = onQueryFilterOptions)
     if (fullText != null && active) MediaCatalogFullText(fullText.orEmpty(), fullTextAuthor) { fullText = null }
     PullToRefreshBox(isRefreshing = loading == CatalogLoadingPlacement.PULL,
         onRefresh = { if (active && !state.busy && (!searchOpen || state.searchSubmitted)) { refreshing = true; onRefresh() } },
@@ -230,12 +229,13 @@ internal fun MediaCatalog(state: MediaBrowserState, images: SessionImages, histo
         }) {
         Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            PluginAccessNotice(state, configuration, onAccess = { if (active) filterOpen = true },
-                modifier = Modifier.padding(horizontal = pagePadding, vertical = EviloSpacing.Small))
+            PluginAccessNotice(state, configuration, onAccess = onAccess,
+                modifier = Modifier.padding(horizontal = pagePadding, vertical = EviloSpacing.Small),
+                onInteraction = onAccessInteraction)
             if (state.items.isNotEmpty() && state.itemsIdentity != state.listRequest?.identity) Text(
                 stringResource(Res.string.plan_retained_results), Modifier.padding(horizontal = pagePadding, vertical = EviloSpacing.Small),
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            if (state.items.isEmpty() && providerFields.isNotEmpty()) TextButton(onClick = { filterOpen = true }, enabled = active,
+            if (visibleItems.isEmpty() && providerFields.isNotEmpty()) TextButton(onClick = { filterOpen = true }, enabled = active,
                 modifier = Modifier.padding(horizontal = pagePadding)) { Text(stringResource(Res.string.media_detail_provider_filters)) }
             AnimatedVisibility(searchOpen, enter = fadeIn(EviloMotion.componentSpec()), exit = fadeOut(EviloMotion.exitSpec()),
                 modifier = Modifier.eviloTransitionInput(searchOpen && active)) {

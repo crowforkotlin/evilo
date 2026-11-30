@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_interaction_menu">Plugin actions</string>
+    <string name="plugin_interaction_owner">Provided by %1$s</string>
+    <string name="plugin_interaction_no_secrets">Do not enter passwords, verification codes, or tokens here.</string>
+    <string name="plugin_interaction_error">The plugin could not complete this action.</string>
+    <string name="plugin_interaction_invalid_input">Check the form values.</string>
+    <string name="plugin_filter_options_show">Show options</string>
+    <string name="plugin_filter_options_search">Search options</string>
+    <string name="plugin_filter_options_empty">No matching options</string>
+    <string name="plugin_filter_options_failed">Could not load options</string>
+    <string name="plugin_filter_options_loading">Loading options…</string>
+</resources>

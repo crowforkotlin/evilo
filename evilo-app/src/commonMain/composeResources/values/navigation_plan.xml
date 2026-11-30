@@ -18,7 +18,7 @@
     <string name="plan_access_revoke">Clear this session token</string>
     <string name="plan_access_missing">Access is required</string>
     <string name="plan_access_expired">Access has expired</string>
-    <string name="plan_access_challenge">Complete the provider verification using its supported account flow</string>
+    <string name="plan_access_challenge">Complete the step required by this plugin</string>
     <string name="plan_access_ready">Session access granted</string>
     <string name="plan_retained_results">Showing the previous results. Retry to load the new query or filters.</string>
     <string name="plan_filter_unset">Not set; the provider default applies</string>

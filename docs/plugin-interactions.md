@@ -1,0 +1,41 @@
+# Plugin interactions and filters
+
+The app owns rendering, navigation and permissions. A signed plugin declares which filters and actions are available and implements their behavior. SDK 2.1.0 adds optional JSON fields and operations to protocol 1.2. The signatures of `EviloPluginService.describe`, `start` and `resume` do not change. Use the [local SDK composite](building.md#configuration) until the SDK artifact is published.
+
+## Declare what the host may show
+
+Add capabilities to `descriptor.protocol` and include the same configuration in the signed manifest and the guest's `describe()` result. For features that are not required to browse, declare them in `optionalCapabilities`; an older host can then load the plugin without showing those controls. If a feature is mandatory, put its capability in `requiredCapabilities` and set `minimumHostVersionCode` as described in [Plugin catalogs](plugin-catalog.md). Check `EviloHostService.describeHost()` during an operation if the guest needs to decide whether to expose content dependent on an optional capability.
+
+| Capability | Declaration | Host behavior |
+| --- | --- | --- |
+| `configuration.filters.v1` | `PluginConfiguration.groups` | Shared catalogue and work-search fields. The App's source filter sheet shows provider fields and sends their values to the guest. Local bindings only compare an explicit metadata key on loaded works; they are not shown in that sheet. |
+| `configuration.scoped-filters.v1` | `PluginConfiguration.scopedGroups` in addition to the shared groups | Enables groups on `CATALOG`, `SEARCH`, or both and allows dynamic provider choices. Also declare `configuration.filters.v1`. |
+| `interaction.pages.v1` | `PluginConfiguration.entries` | Shows declared entries in the catalogue menu, work-search menu, work details, or a matching access notice. The installation information page does not open a plugin just to display it. |
+| `access.session-token.v1` | Existing `access` requirements and `SESSION_TOKEN` actions | Lets a user give the host a token for the current connection. This does not log in to the site. |
+
+No declaration means there is no corresponding control. The host does not interpret labels such as “Popularity”, “Region” or “Login” as built-in behaviors.
+
+## Filter a catalogue or work search
+
+1. Declare field IDs, labels, defaults, option IDs, and single/multiple selection in `PluginFilterField`. Use `CHOICE` for fixed options; e.g. sorting can be a provider field with `recent` and `popular` as option IDs.
+2. In `SEARCH`, resolve values against `descriptor.configuration.forFilterSurface(operation.filterSurface)`. `null` means use the shared groups only; older hosts omit the field, and the App does not send it for a plugin with no supported scoped groups. Map those IDs to the provider's actual query and pagination parameters: for example, let `year-2025` carry label `2025` and translate the ID to the integer `2025` in the guest. Do not claim a catalogue-wide filter if the site can only filter the loaded page.
+3. For a searchable or dependent choice, use a `PROVIDER` `CHOICE` with `dynamicOptions = true` inside a scoped group. It is optional and has no static `options` or `defaultValue`. Declare earlier fields it depends on with `optionDependencies`, and use `dependencies` if it should be disabled for particular values. Field and group IDs are unique across all surfaces. A dependency must be available wherever the dependent field is available.
+4. Handle `FILTER_OPTIONS`. Read `filterOptionQuery.fieldId`, `filterOptionQuery.term`, and `operation.filters`, which contain the active target selection and its declared dependencies. Use `resolvePluginFilterOptionDraft()` for guest-side shape checks. Return `PluginResult(filterOptions = PluginFilterOptions(...))` with at most 64 options. Include every still-valid selected ID even if it does not match the term, and put no-longer-available selected IDs in `unavailableChoiceIds`. Reserve space for those selected options before returning additional matches.
+5. The App clears dependent dynamic selections when a parent changes and cancels previous queries. It removes selections reported unavailable, and waits for validation of selected IDs before Apply. Opening the options editor does not refresh or change the committed catalogue. Apply starts page 1 if the provider query changed. The plugin must still handle invalid or no-longer-available IDs in `SEARCH`; available choices can change between requests.
+
+## Implement a plugin page
+
+Add a `PluginInteractionEntry` with a stable ID, a label and one or more locations. For a recovery entry, specify `ACCESS` and set `PluginAccessRequirement.interactionEntryId` to that entry ID. Return an access-only `PluginResult(access = ...)` when an operation cannot proceed, e.g. `CHALLENGE` for a preview confirmation. In particular, don't return `details` when the details request itself must be retried after the action. `MediaItem.accessRequirements` is for host-enforced session token access, not a general challenge.
+
+- Opening an entry sends `INTERACTION` with `PluginInteractionRequest(entryId, location, requirementId, …)` and no `submission`. Work details and reader access actions carry only the relevant work and chapter IDs, not a copy of host navigation state.
+- Return `PluginResult(interaction = PluginInteractionResult(page = ...))`. A page can have a title, description, plain-text `CHOICE`, `TEXT` and `TOGGLE` fields, and buttons. A button with `submitsValues = false` does not transmit draft fields. Keep any continuation state in the bounded, non-secret `page.context`; the host sends it back to the same guest as `submission.pageContext`.
+- A submission identifies the displayed page and button and includes its form values. The host checks them against the current page, and the guest should check them against its own business state before acting. Return another page (optionally with field errors), or return a completion with `NONE`, `REFRESH_LIST` or `RETRY_ORIGIN`. Completion closes the page. `REFRESH_LIST` invalidates this plugin's catalogue and search results, reloading a visible list or waiting until the user returns to it. `RETRY_ORIGIN` retries the blocked media request from an access notice, or reloads the originating list or work for a standalone entry. These effects cannot open arbitrary URLs or navigate outside the current plugin.
+- `FILTER_OPTIONS` and opening a page allow only GET requests without a body. They do not commit plugin KV writes. Interaction KV writes commit only on a submitted button's successful completion, not when a new page or field error is returned. The host limits these operations to eight HTTP exchanges and a 30-second coroutine timeout; the timeout cannot interrupt synchronous guest execution. Network effects already accepted by a server cannot be undone by closing a page.
+
+## Credentials and display data
+
+Plugin forms do not have password, one-time-code or token fields and must not request secrets in ordinary text fields. Do not put secrets in page text, form values, filter values, continuation context, or normal plugin storage. The optional, separately rendered session-token action remains host-owned: the host holds the token and gives the guest only an opaque reference for approved API requests. A site-specific authorization flow must wait for a supported return mechanism. The current contract does not open a WebView, import browser cookies, or authorize a site login callback.
+
+Populate `MediaItem.aliases`, `status`, `region`, `updatedAt`, and other display fields in the details response. Use `MediaItem.customMetadata` for additional plain-text label/value pairs, and `MediaChapter.group` for chapter membership (stable ID and optional display name). Do not expose `extensions` wholesale: extensions may contain request data. Existing releases that return the older known fields or chapter-group convention continue to use those fields.
+
+The adjacent `evilo-plugin-template` checkout contains bundled examples in `evilo-plugin/plugin-spec.json` and `TemplateContent.kt`: a catalogue-only line and dependent topic filter, a display-settings form, and a preview confirmation that needs no credentials or network.

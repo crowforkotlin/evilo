@@ -29,6 +29,19 @@ import crow.evilo.plugin.api.PluginAccessState
 import crow.evilo.plugin.api.PluginAccessStatus
 import crow.evilo.plugin.api.PluginCredentialGrant
 import crow.evilo.plugin.api.PluginCredentialReference
+import crow.evilo.plugin.api.PluginFilterOption
+import crow.evilo.plugin.api.PluginFilterOptionQuery
+import crow.evilo.plugin.api.PluginFilterOptions
+import crow.evilo.plugin.api.PluginFilterSurface
+import crow.evilo.plugin.api.PluginFormAction
+import crow.evilo.plugin.api.PluginInteractionCompletion
+import crow.evilo.plugin.api.PluginInteractionEffect
+import crow.evilo.plugin.api.PluginInteractionEntry
+import crow.evilo.plugin.api.PluginInteractionLocation
+import crow.evilo.plugin.api.PluginInteractionPage
+import crow.evilo.plugin.api.PluginInteractionRequest
+import crow.evilo.plugin.api.PluginInteractionResult
+import crow.evilo.plugin.api.PluginScopedFilterGroup
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -39,6 +52,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -728,6 +742,111 @@ class MediaBrowserControllerTest {
     }
 
     @Test
+    fun optionLookupUsesOnlyCatalogueDependenciesAndDoesNotCommitTheDraft() = runTest {
+        val calls = mutableListOf<PluginOperation>()
+        val line = PluginFilterValue(choiceIds = listOf("workshop"))
+        val topic = PluginFilterValue(choiceIds = listOf("history"))
+        val group = PluginFilterGroup("catalog", PluginLabel("Catalog"), listOf(
+            PluginFilterField("line", PluginLabel("Line"), control = PluginFilterControl.CHOICE,
+                options = listOf(PluginFilterOption("workshop", PluginLabel("Workshop"))), defaultValue = line),
+            PluginFilterField("topic", PluginLabel("Topic"), control = PluginFilterControl.CHOICE,
+                dynamicOptions = true, optionDependencies = setOf("line")),
+        ))
+        val configuration = filterConfiguration().copy(scopedGroups = listOf(PluginScopedFilterGroup(group, setOf(PluginFilterSurface.CATALOG))))
+        val options = PluginFilterOptions("topic", listOf(PluginFilterOption("history", PluginLabel("History"))))
+        val session = FakeSession(configuration) { operation ->
+            calls += operation
+            when (operation.operation) {
+                PluginOperationKind.FILTER_OPTIONS -> PluginResult(filterOptions = options)
+                PluginOperationKind.SEARCH -> PluginResult(items = listOf(item("listed")))
+                else -> error("Unexpected operation.")
+            }
+        }
+        val controller = MediaBrowserController(session, MediaKind.MANGA, this)
+        try {
+            controller.dispatch(MediaBrowserIntent.Search("")); runCurrent()
+            val snapshot = controller.state.value.listSnapshot()
+            val draft = mapOf("topic" to topic, "provider" to PluginFilterValue(toggle = true))
+            assertEquals(options, controller.queryFilterOptions(PluginFilterSurface.CATALOG, PluginFilterOptionQuery("topic"), draft))
+            assertEquals(mapOf("line" to line, "topic" to topic), calls.last().filters)
+            assertEquals(snapshot, controller.state.value.listSnapshot())
+            controller.dispatch(MediaBrowserIntent.ApplyFilters(draft)); runCurrent()
+            assertEquals(1, calls.last().page)
+            assertEquals(PluginFilterSurface.CATALOG, calls.last().filterSurface)
+            assertEquals(topic, calls.last().filters["topic"])
+            controller.dispatch(MediaBrowserIntent.OpenSearch); runCurrent()
+            controller.dispatch(MediaBrowserIntent.SubmitSearch("find")); runCurrent()
+            assertEquals(PluginFilterSurface.SEARCH, calls.last().filterSurface)
+            assertEquals(emptySet(), calls.last().filters.keys.intersect(setOf("line", "topic")))
+        } finally { controller.close() }
+    }
+
+    @Test
+    fun accessEntrySubmitsOnlyTheCurrentPageAndRetriesTheRequestedChapter() = runTest {
+        val work = item("work")
+        val chapters = listOf(MediaChapter(work.id, "first", "First", work.url), MediaChapter(work.id, "second", "Second", work.url))
+        val access = PluginAccessState("preview", PluginAccessStatus.CHALLENGE)
+        val openPage = PluginInteractionPage("preview", PluginLabel("Preview"),
+            actions = listOf(PluginFormAction("confirm", PluginLabel("Confirm"), submitsValues = false)), context = "preview-context")
+        val config = PluginConfiguration(
+            access = listOf(PluginAccessRequirement("preview", PluginLabel("Preview"), PluginAccessKind.CHALLENGE, interactionEntryId = "unlock")),
+            entries = listOf(PluginInteractionEntry("unlock", PluginLabel("Unlock"), setOf(PluginInteractionLocation.ACCESS))),
+        )
+        val contentRequests = mutableListOf<String>()
+        val interactions = mutableListOf<PluginInteractionRequest>()
+        var unlocked = false
+        val session = FakeSession(config) { operation -> when (operation.operation) {
+            PluginOperationKind.DETAILS -> PluginResult(details = work)
+            PluginOperationKind.CHAPTERS -> PluginResult(chapters = chapters)
+            PluginOperationKind.CONTENT -> {
+                val chapterId = requireNotNull(operation.chapter).id
+                contentRequests += chapterId
+                if (chapterId == "second" && !unlocked) PluginResult(access = listOf(access))
+                else PluginResult(content = MediaContent(text = chapterId))
+            }
+            PluginOperationKind.INTERACTION -> {
+                val request = requireNotNull(operation.interaction)
+                interactions += request
+                val submission = request.submission
+                if (submission == null) PluginResult(interaction = PluginInteractionResult(page = openPage)) else {
+                    assertEquals("confirm", submission.actionId)
+                    assertEquals("preview-context", submission.pageContext)
+                    assertTrue(submission.values.isEmpty())
+                    unlocked = true
+                    PluginResult(interaction = PluginInteractionResult(completion = PluginInteractionCompletion(PluginInteractionEffect.RETRY_ORIGIN)))
+                }
+            }
+            else -> error("Unexpected operation.")
+        } }
+        val controller = MediaBrowserController(session, MediaKind.MANGA, this, StandardTestDispatcher(testScheduler))
+        try {
+            controller.dispatch(MediaBrowserIntent.OpenItem(work)); runCurrent()
+            controller.dispatch(MediaBrowserIntent.OpenChapter(0)); runCurrent()
+            controller.dispatch(MediaBrowserIntent.OpenChapter(1)); runCurrent()
+            assertEquals("first", controller.state.value.content?.text)
+            assertEquals(listOf(access), controller.state.value.access)
+            val entry = MediaBrowserIntent.OpenInteraction("unlock", PluginInteractionLocation.ACCESS, "preview")
+            controller.dispatch(entry.copy(requirementId = "other")); runCurrent()
+            assertTrue(interactions.isEmpty())
+            controller.dispatch(entry); runCurrent()
+            val first = assertNotNull(controller.interaction.value.screen)
+            assertEquals("", first.page?.context)
+            assertEquals(work.id, interactions.single().workId)
+            assertEquals("second", interactions.single().chapterId)
+            controller.dispatch(MediaBrowserIntent.CloseInteraction)
+            controller.dispatch(entry); runCurrent()
+            val current = assertNotNull(controller.interaction.value.screen)
+            controller.dispatch(MediaBrowserIntent.SubmitInteraction(first.pageRevision, "confirm", emptyMap())); runCurrent()
+            assertEquals(2, interactions.size)
+            controller.dispatch(MediaBrowserIntent.SubmitInteraction(current.pageRevision, "confirm", emptyMap())); runCurrent()
+            assertNull(controller.interaction.value.screen)
+            assertEquals(listOf("first", "second", "second"), contentRequests)
+            assertEquals("second", controller.state.value.content?.text)
+            assertTrue(controller.state.value.access.isEmpty())
+        } finally { controller.close() }
+    }
+
+    @Test
     fun credentialGrantPublishesReadyAndRevokesOnlySelectedRequirementWithoutSecretState() = runTest {
         val session = CredentialSession()
         val controller = MediaBrowserController(session, MediaKind.MANGA, this)
@@ -785,6 +904,9 @@ class MediaBrowserControllerTest {
             assertEquals(setOf("one"), controller.state.value.authorizedRequirements)
             assertEquals(PluginAccessStatus.READY, controller.state.value.access.first { it.requirementId == "one" }.status)
             assertEquals(listOf(PluginCredentialReference("ref-1")), session.revoked)
+            assertEquals(1L, controller.state.value.accountGeneration)
+            assertTrue(controller.state.value.items.isEmpty())
+            assertTrue(controller.state.value.listNeedsReload)
         } finally { delayed.complete(PluginResult()); controller.close() }
     }
 

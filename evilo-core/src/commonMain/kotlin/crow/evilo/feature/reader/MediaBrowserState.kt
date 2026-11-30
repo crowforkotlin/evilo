@@ -9,6 +9,9 @@ import crow.evilo.plugin.api.MediaSource
 import crow.evilo.plugin.api.SourceRequest
 import crow.evilo.plugin.api.PluginFilterValue
 import crow.evilo.plugin.api.PluginAccessState
+import crow.evilo.plugin.api.PluginFilterSurface
+import crow.evilo.plugin.api.PluginFormValue
+import crow.evilo.plugin.api.PluginInteractionLocation
 
 interface MediaSourceSession {
     val source: MediaSource
@@ -23,8 +26,15 @@ interface MediaSourceSession {
 
 enum class MediaBrowserPage { CATALOG, DETAILS, READER, SEARCH }
 
+fun MediaBrowserPage.filterSurface(): PluginFilterSurface? = when (this) {
+    MediaBrowserPage.CATALOG -> PluginFilterSurface.CATALOG
+    MediaBrowserPage.SEARCH -> PluginFilterSurface.SEARCH
+    else -> null
+}
+
 /** Provider query identity; host-local filter values do not change the remote result identity. */
-data class MediaListIdentity(val query: String, val providerFilters: Map<String, PluginFilterValue> = emptyMap())
+data class MediaListIdentity(val query: String, val providerFilters: Map<String, PluginFilterValue> = emptyMap(),
+    val filterSurface: PluginFilterSurface? = null)
 
 /** Last immutable list attempt. Retry repeats its page instead of inferring append from visible rows. */
 data class MediaListRequest(val identity: MediaListIdentity, val page: Int)
@@ -40,6 +50,7 @@ data class MediaListSnapshot(
     val listRequest: MediaListRequest? = null,
     val itemsIdentity: MediaListIdentity? = null,
     val access: List<PluginAccessState> = emptyList(),
+    val needsReload: Boolean = false,
 )
 
 fun MediaBrowserPage.navigationDepth(): Int = when (this) {
@@ -57,6 +68,12 @@ sealed interface MediaBrowserIntent {
     data class SubmitSearch(val query: String) : MediaBrowserIntent
     data object RefreshList : MediaBrowserIntent
     data class ApplyFilters(val values: Map<String, PluginFilterValue>) : MediaBrowserIntent
+    data class OpenInteraction(val entryId: String, val location: PluginInteractionLocation,
+        val requirementId: String? = null) : MediaBrowserIntent
+    data class SubmitInteraction(val pageRevision: Long, val actionId: String,
+        val values: Map<String, PluginFormValue>) : MediaBrowserIntent
+    data object CloseInteraction : MediaBrowserIntent
+    data object RetryInteractionOpen : MediaBrowserIntent
     data object LoadMore : MediaBrowserIntent
     data class OpenItem(val item: MediaItem) : MediaBrowserIntent
     data class OpenChapter(val index: Int) : MediaBrowserIntent
@@ -90,18 +107,24 @@ data class MediaBrowserState(
     val itemsIdentity: MediaListIdentity? = null,
     /** Host-owned session grant IDs only; account IDs, references and token bytes never enter UI state. */
     val authorizedRequirements: Set<String> = emptySet(),
+    /** Changes when old-account rows and session image entries must be discarded. */
+    val accountGeneration: Long = 0L,
+    val listNeedsReload: Boolean = false,
     /** Pending/failed chapter target; chapterIndex continues to identify the displayed content. */
     val requestedChapterIndex: Int? = null,
+    /** Access notices from details; a chapter access response belongs only to the reader. */
+    val accessBeforeReader: List<PluginAccessState> = emptyList(),
 ) {
     fun listSnapshot() = MediaListSnapshot(query, searchPage, items, hasNextPage, error, filters,
-        listRequest, itemsIdentity, access)
+        listRequest, itemsIdentity, access, listNeedsReload)
 
     fun showList(destination: MediaBrowserPage, snapshot: MediaListSnapshot): MediaBrowserState = copy(
         page = destination, query = snapshot.query, searchPage = snapshot.searchPage, items = snapshot.items,
         hasNextPage = snapshot.hasNextPage, error = snapshot.error, busy = false, filters = snapshot.filters,
         listRequest = snapshot.listRequest, itemsIdentity = snapshot.itemsIdentity, access = snapshot.access,
+        listNeedsReload = snapshot.needsReload,
         selectedItem = null, chapters = emptyList(), chapterIndex = null, requestedChapterIndex = null, content = null,
-        readerTextBlocks = emptyList(), detailsLoaded = false,
+        readerTextBlocks = emptyList(), detailsLoaded = false, accessBeforeReader = emptyList(),
     )
 
     /** A renderable back destination, without cancelling work or publishing navigation. */
@@ -110,6 +133,6 @@ data class MediaBrowserState(
         MediaBrowserPage.SEARCH -> showList(MediaBrowserPage.CATALOG, catalogue)
         MediaBrowserPage.DETAILS -> showList(listOrigin, if (listOrigin == MediaBrowserPage.SEARCH) searchResults else catalogue)
         MediaBrowserPage.READER -> copy(page = MediaBrowserPage.DETAILS, chapterIndex = null, requestedChapterIndex = null, content = null,
-            readerTextBlocks = emptyList(), busy = false, error = null)
+            readerTextBlocks = emptyList(), busy = false, error = null, access = accessBeforeReader, accessBeforeReader = emptyList())
     }
 }

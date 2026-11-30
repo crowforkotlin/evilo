@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_interaction_menu">插件操作</string>
+    <string name="plugin_interaction_owner">由 %1$s 插件提供</string>
+    <string name="plugin_interaction_no_secrets">请勿在此输入密码、验证码或令牌。</string>
+    <string name="plugin_interaction_error">插件未能完成此操作。</string>
+    <string name="plugin_interaction_invalid_input">请检查表单内容。</string>
+    <string name="plugin_filter_options_show">显示选项</string>
+    <string name="plugin_filter_options_search">搜索选项</string>
+    <string name="plugin_filter_options_empty">没有匹配的选项</string>
+    <string name="plugin_filter_options_failed">无法加载选项</string>
+    <string name="plugin_filter_options_loading">正在加载选项…</string>
+</resources>

@@ -2,8 +2,10 @@ package crow.evilo.feature.reader
 
 import crow.evilo.model.MediaKind
 import crow.evilo.model.MediaChapter
+import crow.evilo.model.MediaDetailEntry
 import crow.evilo.model.MediaId
 import crow.evilo.model.MediaItem
+import crow.evilo.model.MediaMetadataLimits
 import crow.evilo.ui.EviloTransitionPayloadCache
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -11,6 +13,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 class MediaRouteStateTest {
     @Test
@@ -91,6 +94,13 @@ class MediaRouteStateTest {
     fun failedFirstRequestIsNotConvertedToAnInfiniteLoadingState() {
         val failed = MediaBrowserState(MediaKind.MANGA, error = "Request failed.")
         assertSame(failed, mediaRouteState(failed, failed.kind, sessionReady = true, connecting = false, connectionError = null))
+    }
+
+    @Test
+    fun invalidatedCatalogueKeepsTheAccessNoticeWithoutPretendingToLoad() {
+        val state = MediaBrowserState(MediaKind.MANGA, listNeedsReload = true,
+            access = listOf(crow.evilo.plugin.api.PluginAccessState("account", crow.evilo.plugin.api.PluginAccessStatus.EXPIRED)))
+        assertSame(state, mediaRouteState(state, state.kind, sessionReady = true, connecting = false, connectionError = null))
     }
 
     @Test
@@ -202,6 +212,46 @@ class MediaRouteStateTest {
             extensions = mapOf("copymanga.alias" to "[\"Main title\",\"Other, Part One\",\" other,  part one \",\"Second\"]"))
         assertEquals(listOf(MediaDetailMetadata(MediaDetailField.ALIAS, "Other, Part One"),
             MediaDetailMetadata(MediaDetailField.ALIAS, "Second")), mediaDetailMetadata(work))
+    }
+
+    @Test
+    fun typedWorkDetailsWinPerFieldAndKeepLegacyValuesForMissingFields() {
+        val work = MediaItem(MediaId("provider", MediaKind.MANGA, "work"), "Main title", "https://provider.invalid/work",
+            extensions = mapOf("copymanga.status" to "Legacy status", "hotmanga.alias" to "Legacy alias",
+                "hotmanga.region" to "Japan", "hotmanga.datetime_updated" to "2026-11-25",
+                "unrelated.publisher" to "Not metadata"),
+            status = "Ongoing", aliases = listOf("Main title", "Alternate, Part One", " alternate,  part one "),
+            updatedAt = Instant.parse("2026-11-25T12:34:56Z"), popularity = 0, category = "Manga", accessLabel = "Free",
+            latestChapterTitle = "Chapter 12", customMetadata = listOf(MediaDetailEntry("Edition", "Print")))
+        assertEquals(listOf(
+            MediaDetailMetadata(MediaDetailField.STATUS, "Ongoing"),
+            MediaDetailMetadata(MediaDetailField.ALIAS, "Alternate, Part One"),
+            MediaDetailMetadata(MediaDetailField.UPDATED, "2026-11-25T12:34:56Z"),
+            MediaDetailMetadata(MediaDetailField.POPULARITY, "0"),
+            MediaDetailMetadata(MediaDetailField.CATEGORY, "Manga"),
+            MediaDetailMetadata(MediaDetailField.ACCESS, "Free"),
+            MediaDetailMetadata(MediaDetailField.LATEST_CHAPTER, "Chapter 12"),
+            MediaDetailMetadata(MediaDetailField.REGION, "Japan"),
+            MediaDetailMetadata(field = null, value = "Print", customLabel = "Edition"),
+        ), mediaDetailMetadata(work))
+    }
+
+    @Test
+    fun customMetadataDropsInvalidRowsAndDoesNotRenderBeyondTheEntryLimit() {
+        val work = MediaItem(MediaId("provider", MediaKind.MANGA, "work"), "Title", "https://provider.invalid/work")
+        val entries = listOf(
+            MediaDetailEntry(" Imprint ", " Blue & Green "),
+            MediaDetailEntry("Imprint", "Blue & Green"),
+            MediaDetailEntry("Site", "https://provider.invalid/work"),
+            MediaDetailEntry("Password", "example"),
+            MediaDetailEntry("", "Value"),
+            MediaDetailEntry("Oversized", "x".repeat(MediaMetadataLimits.CUSTOM_VALUE_LENGTH + 1)),
+        )
+        assertEquals(listOf(MediaDetailMetadata(field = null, value = "Blue & Green", customLabel = "Imprint")),
+            mediaDetailMetadata(work.copy(customMetadata = entries)))
+        val overflow = List(MediaMetadataLimits.CUSTOM_ENTRY_COUNT + 1) { MediaDetailEntry("Edition ${it + 1}", "Print") }
+        assertEquals(overflow.take(MediaMetadataLimits.CUSTOM_ENTRY_COUNT).map { it.label },
+            mediaDetailMetadata(work.copy(customMetadata = overflow)).map { it.customLabel })
     }
 
     @Test

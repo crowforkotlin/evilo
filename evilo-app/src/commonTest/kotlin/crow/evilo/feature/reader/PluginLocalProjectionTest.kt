@@ -73,6 +73,25 @@ class PluginLocalProjectionTest {
             pluginProviderFilterReset(configuration, mapOf("provider" to PluginFilterValue(text = "changed"), "edition" to local)))
     }
 
+    @Test fun changingAParentClearsDynamicSelectionsThroughAnUnchangedIntermediateChoice() {
+        fun choice(id: String) = PluginFilterValue(choiceIds = listOf(id))
+        val region = PluginFilterField("region", PluginLabel("Region"), control = PluginFilterControl.CHOICE,
+            defaultValue = choice("north"), options = listOf("north", "south", "east").map { PluginFilterOption(it, PluginLabel(it)) })
+        val line = PluginFilterField("line", PluginLabel("Line"), control = PluginFilterControl.CHOICE,
+            defaultValue = choice("main"), options = listOf(PluginFilterOption("main", PluginLabel("Main"))),
+            dependencies = listOf(PluginFilterDependency("region", choice("east"))))
+        val topic = PluginFilterField("topic", PluginLabel("Topic"), control = PluginFilterControl.CHOICE,
+            dynamicOptions = true, optionDependencies = setOf("line"))
+        val configuration = PluginConfiguration(groups = listOf(PluginFilterGroup("catalog", PluginLabel("Catalog"), listOf(region, line, topic))))
+        val selected = choice("history")
+        val draft = pluginFilterDraftValues(configuration, mapOf("topic" to selected))
+        assertEquals(selected, pluginFilterDraftAfterChange(configuration, draft, "region", choice("north"))["topic"])
+        val next = pluginFilterDraftAfterChange(configuration, draft, "region", choice("south"))
+        assertEquals(null, pluginFilterActiveDraft(configuration, draft)["line"])
+        assertEquals(null, pluginFilterActiveDraft(configuration, next)["line"])
+        assertEquals(null, next["topic"])
+    }
+
     private fun config(field: PluginFilterField) = PluginConfiguration(groups = listOf(
         PluginFilterGroup("local", PluginLabel("Local"), listOf(field))))
 

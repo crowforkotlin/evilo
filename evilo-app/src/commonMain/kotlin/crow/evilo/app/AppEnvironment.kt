@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import crow.evilo.plugin.api.HOST_FILTER_CAPABILITY
 import crow.evilo.plugin.api.HOST_ACCESS_CAPABILITY
+import crow.evilo.plugin.api.HOST_INTERACTION_CAPABILITY
+import crow.evilo.plugin.api.HOST_SCOPED_FILTER_CAPABILITY
 import crow.evilo.search.SearchHistoryStore
 import crow.evilo.di.eviloCoreModule
 import crow.evilo.di.eviloUiModule
@@ -94,7 +96,8 @@ internal class AppEnvironment private constructor(
                 currentCoroutineContext().ensureActive()
                 val backend = factory.create(scope).also { storage = it }
                 val host = HostDescriptor(GeneratedEviloConfiguration.APP_VERSION, GeneratedEviloConfiguration.APP_VERSION_CODE,
-                    capabilities = setOf(HOST_MEDIA_CAPABILITY, HOST_HTTP_CAPABILITY, HOST_STORAGE_CAPABILITY, HOST_FILTER_CAPABILITY, HOST_ACCESS_CAPABILITY))
+                    capabilities = setOf(HOST_MEDIA_CAPABILITY, HOST_HTTP_CAPABILITY, HOST_STORAGE_CAPABILITY,
+                        HOST_FILTER_CAPABILITY, HOST_SCOPED_FILTER_CAPABILITY, HOST_ACCESS_CAPABILITY, HOST_INTERACTION_CAPABILITY))
                 val trustedKeys = WasmlineTrustedKeys { algorithm, keyId ->
                     if (algorithm == "Ed25519" && keyId == GeneratedEviloConfiguration.PLUGIN_KEY_ID)
                         GeneratedEviloConfiguration.PLUGIN_PUBLIC_KEY_HEX.hexToByteArray() else null
