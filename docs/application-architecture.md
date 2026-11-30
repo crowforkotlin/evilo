@@ -12,7 +12,7 @@ are packages, not additional Gradle projects:
 
 The `evilo-library` artifact (portable media models, JSON envelopes, synchronous
 Wasmline services, legacy manga adapter) is built and versioned in the separate
-[`evilo-library`](https://github.com/crowforkotlin/evilo-library) repository and
+[`evilo-library`](https://github.com/evilo-dev/evilo-library) repository and
 resolved from Maven Central. It targets WASI in addition to the platforms below.
 
 `evilo-android`, `evilo-desktop`, `evilo-web`, and the Xcode-only `evilo-ios` are
@@ -301,7 +301,7 @@ publisher's retained values. Erasing values keeps an empty persistent namespace
 with an incremented revision, so stale operations cannot reuse an old
 revision. Runtime disposal waits for operations but never reads DataStore or
 permits guest KV callbacks. The protocol comments live in
-`PluginProtocol.kt` in the [`evilo-library`](https://github.com/crowforkotlin/evilo-library)
+`PluginProtocol.kt` in the [`evilo-library`](https://github.com/evilo-dev/evilo-library)
 repository.
 
 ## Room3 catalog records

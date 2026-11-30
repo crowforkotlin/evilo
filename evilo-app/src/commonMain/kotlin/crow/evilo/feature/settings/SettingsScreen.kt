@@ -225,7 +225,7 @@ internal fun AppAboutScreen(host: HostDescriptor, dispatch: (PluginHomeIntent) -
             SettingsSearchAnchor("about.version") { EviloSettingContent(EviloIcons.Info, stringResource(Res.string.app_name),
                 stringResource(Res.string.settings_experience_app_version, host.appVersion)) }
             SettingsDivider()
-            SettingsSearchAnchor("about.project") { SettingLink(EviloIcons.Link, stringResource(Res.string.settings_project), "github.com/crowforkotlin/evilo") { open("https://github.com/crowforkotlin/evilo") } }
+            SettingsSearchAnchor("about.project") { SettingLink(EviloIcons.Link, stringResource(Res.string.settings_project), "github.com/evilo-dev/evilo") { open("https://github.com/evilo-dev/evilo") } }
         } }
         item(key = "about.licenses") { EviloSettingsGroup(stringResource(Res.string.settings_licenses)) {
             SettingsSearchAnchor("about.licenses") {
@@ -234,12 +234,12 @@ internal fun AppAboutScreen(host: HostDescriptor, dispatch: (PluginHomeIntent) -
             }
             SettingsDivider()
             SettingLink(EviloIcons.Link, stringResource(Res.string.settings_licenses), stringResource(Res.string.app_name)) {
-                open("https://github.com/crowforkotlin/evilo/blob/main/LICENSE")
+                open("https://github.com/evilo-dev/evilo/blob/main/LICENSE")
             }
             SettingsDivider()
             SettingsSearchAnchor("about.font_license") {
                 SettingLink(EviloIcons.Book, stringResource(Res.string.settings_font_license), "SIL Open Font License 1.1") {
-                    open("https://github.com/crowforkotlin/evilo/blob/main/evilo-app/src/commonMain/composeResources/files/ChillRound-OFL.txt")
+                    open("https://github.com/evilo-dev/evilo/blob/main/evilo-app/src/commonMain/composeResources/files/ChillRound-OFL.txt")
                 }
             }
         } }

@@ -32,8 +32,8 @@ of the APK — the public key is extractable from any built APK, and the publish
 plugin catalog carries it in clear text anyway:
 
 ```sh
-gh secret set EVILO_PUBLIC_KEY_HEX --repo crowforkotlin/evilo --body "$(cat ~/.evilo/signing/public.key)"
-gh workflow run android-development.yml --repo crowforkotlin/evilo --ref main
+gh secret set EVILO_PUBLIC_KEY_HEX --repo evilo-dev/evilo --body "$(cat ~/.evilo/signing/public.key)"
+gh workflow run android-development.yml --repo evilo-dev/evilo --ref main
 ```
 
 ## Creating a pair

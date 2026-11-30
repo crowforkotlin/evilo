@@ -661,6 +661,6 @@ class PluginCatalogRepository(
 
         const val LEGACY_BUNDLED_SOURCE_ID = "official"
         const val LEGACY_BUNDLED_CATALOG_URL =
-            "https://raw.githubusercontent.com/crowforkotlin/evilo/main/plugin-repository/official.json"
+            "https://raw.githubusercontent.com/evilo-dev/evilo/main/plugin-repository/official.json"
     }
 }

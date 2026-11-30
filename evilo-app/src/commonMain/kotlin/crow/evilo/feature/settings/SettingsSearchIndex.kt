@@ -57,7 +57,7 @@ internal fun settingsSearchIndex(state: PluginHomeState, host: HostDescriptor): 
     SettingsSearchItem("security.signatures", SettingsSection.SECURITY, "security", stringResource(Res.string.settings_experience_signature_title), stringResource(Res.string.settings_experience_signature_summary)),
     SettingsSearchItem("security.http", SettingsSection.SECURITY, "security", stringResource(Res.string.settings_experience_network_title), stringResource(Res.string.settings_experience_network_summary)),
     SettingsSearchItem("about.version", SettingsSection.ABOUT, "about", stringResource(Res.string.app_name), stringResource(Res.string.settings_experience_app_version, host.appVersion)),
-    SettingsSearchItem("about.project", SettingsSection.ABOUT, "about", stringResource(Res.string.settings_project), "github.com/crowforkotlin/evilo"),
+    SettingsSearchItem("about.project", SettingsSection.ABOUT, "about", stringResource(Res.string.settings_project), "github.com/evilo-dev/evilo"),
     SettingsSearchItem("about.licenses", SettingsSection.ABOUT, "about.licenses", stringResource(Res.string.settings_experience_open_source), stringResource(Res.string.settings_experience_open_source_summary),
         listOf(stringResource(Res.string.settings_licenses)), destination = HomePage.Libraries),
     SettingsSearchItem("about.font_license", SettingsSection.ABOUT, "about.licenses", stringResource(Res.string.settings_font_license), stringResource(Res.string.settings_license_description)),

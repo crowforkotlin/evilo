@@ -127,7 +127,7 @@ class PluginCatalogRepositoryTest {
     @Test
     fun defaultSourceCleanupDoesNotRemoveManuallyAddedGithubSources() = runTest {
         val fixture = RepositoryFixture(pluginCatalog())
-        val autoUrl = "https://raw.githubusercontent.com/crowforkotlin/evilo/main/plugin-repository/plugin.json"
+        val autoUrl = "https://raw.githubusercontent.com/evilo-dev/evilo/main/plugin-repository/plugin.json"
         val manual = CatalogSubscription("source.manual", autoUrl)
         try {
             fixture.records.write(CatalogWrite(subscriptions = listOf(manual),
@@ -1032,6 +1032,6 @@ class PluginCatalogRepositoryTest {
         const val DEFAULT_BUNDLED_CATALOG_URL = "https://catalog.example.com/test-fixture.json"
         const val CUSTOM_URL = "https://catalog.example.com/plugins.json"
         const val LEGACY_BUNDLED_URL =
-            "https://raw.githubusercontent.com/crowforkotlin/evilo/main/plugin-repository/official.json"
+            "https://raw.githubusercontent.com/evilo-dev/evilo/main/plugin-repository/official.json"
     }
 }
