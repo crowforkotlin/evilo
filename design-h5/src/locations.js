@@ -10,8 +10,6 @@ export function sourcesLocation(tab, kind, page = 'sources', params = {}) {
 
 export const browsePluginLocation = (kind, pluginId) => ({ name: 'browse-plugin', params: { kind, pluginId } })
 
-export const installedPluginLocation = (pluginId) => ({ name: 'more-installed-plugin', params: { pluginId } })
-
 export const sourcePluginLocation = (tab, kind, { id, source }) =>
   sourcesLocation(tab, kind, 'source-plugin', { sourceId: source, pluginId: id })
 

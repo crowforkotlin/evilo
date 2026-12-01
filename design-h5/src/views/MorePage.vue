@@ -2,19 +2,20 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
+import { destinationLocation, moreDestinations } from '../navigation.js'
 import { usePreview } from '../prototype.js'
 
 const route = useRoute()
-const { theme, sources, installations } = usePreview()
+const { browseKind, theme, sources } = usePreview()
 const themeModes = [
   { id: 'system', label: '跟随系统' },
   { id: 'light', label: '浅色' },
   { id: 'dark', label: '深色' },
 ]
 const links = computed(() => [
+  ...moreDestinations,
   { id: 'settings', icon: 'settings', label: '设置', text: '外观' },
   { id: 'more-sources', icon: 'link', label: '插件源', text: `${sources.value.filter(({ enabled }) => enabled).length} 个已启用` },
-  { id: 'more-installed', icon: 'browse', label: '已安装插件', text: `${Object.keys(installations).length} 个` },
   { id: 'about', icon: 'info', label: '关于' },
 ])
 </script>
@@ -22,7 +23,7 @@ const links = computed(() => [
 <template>
   <ul v-if="route.meta.screen === 'more'" class="menu-list">
     <li v-for="item in links" :key="item.id">
-      <RouterLink class="menu-card" :to="{ name: item.id }" :data-return-focus="item.id">
+      <RouterLink class="menu-card" :to="destinationLocation(item.id, browseKind)" :data-return-focus="item.id">
         <AppIcon :name="item.icon" />
         <span class="row-copy"><strong>{{ item.label }}</strong><span v-if="item.text">{{ item.text }}</span></span>
         <AppIcon class="arrow-icon" name="chevron" />

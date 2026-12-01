@@ -8,11 +8,20 @@ export function createPluginPreview() {
   const sourceLists = reactive({})
   const catalogLists = reactive({})
   const browseSources = reactive({})
-  const installedQuery = ref('')
   let newSourceId = 0
 
   const sourceFor = (id) => sources.value.find((source) => source.id === id)
-  const isAvailable = (plugin) => Boolean(plugin && installations[plugin.id] && sourceFor(plugin.source)?.enabled)
+
+  function pluginUnavailableReason(plugin) {
+    if (!plugin) return '找不到原插件'
+    const source = sourceFor(plugin.source)
+    if (!source) return '插件源已移除'
+    if (!source.enabled) return '插件源已停用'
+    if (!installations[plugin.id]) return '插件未安装'
+    return ''
+  }
+
+  const isAvailable = (plugin) => !pluginUnavailableReason(plugin)
 
   function addSource(name, value, allowHttp) {
     let url
@@ -80,6 +89,6 @@ export function createPluginPreview() {
     return pluginOptions[id]
   }
 
-  return { sources, installations, browseSources, installedQuery, sourceFor, isAvailable, addSource, setSourceEnabled,
+  return { sources, installations, browseSources, sourceFor, isAvailable, pluginUnavailableReason, addSource, setSourceEnabled,
     removeSource, checkSources, install, uninstall, sourceList, catalogList, pluginSettings }
 }

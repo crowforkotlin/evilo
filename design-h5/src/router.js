@@ -7,8 +7,9 @@ import PluginPage from './views/PluginPage.vue'
 import ReaderPage from './views/ReaderPage.vue'
 import SourcesPage from './views/SourcesPage.vue'
 import WorkPage from './views/WorkPage.vue'
-import { browseLocation, originLocation, sourcesLocation } from './locations.js'
-import { defaultKind, isReadable, kindById, pluginById, workById } from './mock-data.js'
+import { browseLocation, originLocation, sourcePluginLocation, sourcesLocation } from './locations.js'
+import { defaultKind, isReadable, isShelfWork, kindById, pluginById, workById } from './mock-data.js'
+import { destinationById, destinationLocation, startupDestinationId } from './navigation.js'
 
 const route = (path, name, component, tab, screen, origin = tab) => ({
   path, name, component, meta: { tab, screen, origin },
@@ -33,10 +34,12 @@ function sourceRoutes(prefix, tab) {
   ]
 }
 
+const startupLocation = destinationLocation(startupDestinationId)
+
 export const router = createRouter({
   history: createWebHashHistory(),
   routes: [
-    { path: '/', redirect: browseLocation(defaultKind) },
+    { path: '/', redirect: startupLocation },
     route('/browse/:kind', 'browse', BrowsePage, 'browse', 'browse'),
     ...sourceRoutes('/browse/:kind', 'browse'),
     route(catalogPath, 'catalog', CatalogPage, 'browse', 'catalog'),
@@ -48,33 +51,38 @@ export const router = createRouter({
     route('/more', 'more', MorePage, 'more', 'more'),
     route('/more/settings', 'settings', MorePage, 'more', 'settings'),
     ...sourceRoutes('/more', 'more'),
-    route('/more/plugins', 'more-installed', SourcesPage, 'more', 'installed'),
-    route('/more/plugins/:pluginId', 'more-installed-plugin', PluginPage, 'more', 'plugin'),
+    { path: '/more/plugins', redirect: sourcesLocation('more') },
+    { path: '/more/plugins/:pluginId', redirect: ({ params }) => {
+      const plugin = pluginById(params.pluginId)
+      return plugin ? sourcePluginLocation('more', undefined, plugin) : sourcesLocation('more')
+    } },
     route('/more/about', 'about', MorePage, 'more', 'about'),
     ...origins.flatMap(([base, tab, origin]) => [
       route(`${base}/work/:workId`, `${origin}-work`, WorkPage, tab, 'work', origin),
       route(`${base}/work/:workId/read`, `${origin}-reader`, ReaderPage, tab, 'reader', origin),
     ]),
-    { path: '/:pathMatch(.*)*', redirect: browseLocation(defaultKind) },
+    { path: '/:pathMatch(.*)*', redirect: startupLocation },
   ],
 })
 
 router.beforeEach((to) => {
   const { kind, sourceId, pluginId, workId } = to.params
   const { tab, origin, screen } = to.meta
+  if (!destinationById(tab)) return { ...startupLocation, replace: true }
   if (kind !== undefined && !kindById(kind)) return { ...browseLocation(defaultKind), replace: true }
   if (pluginId !== undefined) {
     const plugin = pluginById(pluginId)
     if (!plugin || (kind && !plugin.kinds.includes(kind)) || (sourceId && plugin.source !== sourceId)) {
       if (sourceId) return { ...sourcesLocation(tab, kind, 'source-catalog', { sourceId }), replace: true }
       if (kind) return { ...browseLocation(kind), replace: true }
-      return { name: 'more-installed', replace: true }
+      return { ...startupLocation, replace: true }
     }
   }
   if (workId === undefined) return
   const work = workById(workId)
   if (!work || (pluginId && (work.kind !== kind || work.plugin !== pluginId)) ||
-    ((origin === 'history' || origin === 'shelf' || screen === 'reader') && !isReadable(work))) {
+    ((origin === 'history' || screen === 'reader') && !isReadable(work)) ||
+    (origin === 'shelf' && !isShelfWork(work))) {
     return { ...originLocation(to), replace: true }
   }
 })

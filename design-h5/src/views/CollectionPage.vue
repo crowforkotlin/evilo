@@ -3,21 +3,27 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
+import Sheet from '../components/Sheet.vue'
 import WorkCover from '../components/WorkCover.vue'
-import { allKinds, isReadable, kindById, kinds, readingKinds, readingPosition, workById } from '../mock-data.js'
-import { workLocation } from '../locations.js'
+import { allKinds, isReadable, isShelfWork, kindById, kinds, pluginById, readingKinds, readingPosition, workById } from '../mock-data.js'
+import { browseLocation, workLocation } from '../locations.js'
 import { usePreview } from '../prototype.js'
+import { usePageSheet } from '../usePageSheet.js'
 
 const route = useRoute()
-const { favorites, favoritesFilter, historyFilter, progress, startReading } = usePreview()
+const { browseKind, favorites, favoritesFilter, historyFilter, progress, historyVisits, removeHistory, clearHistory,
+  startReading, pluginUnavailableReason, notify } = usePreview()
+const { sheet, openSheet, closeSheet } = usePageSheet()
 const inHistory = computed(() => route.meta.screen === 'history')
 const onShelf = computed(() => route.meta.screen === 'shelf')
-const shelf = computed(() => favorites.value.filter(isReadable))
+const shelf = computed(() => favorites.value.filter(isShelfWork))
 const filteredFavorites = computed(() => favorites.value.filter((work) => matches(work, favoritesFilter.value)))
-const history = computed(() => Object.entries(progress)
-  .map(([id, record]) => ({ work: workById(id), ...record }))
-  .filter(({ work }) => work && isReadable(work))
-  .sort((a, b) => b.updatedAt - a.updatedAt))
+const history = computed(() => Object.entries(historyVisits)
+  .map(([id, updatedAt]) => ({ work: workById(id), updatedAt, cursor: progress[id]?.cursor }))
+  .filter(({ work, cursor }) => isReadable(work) && cursor !== undefined)
+  .map((entry) => ({ ...entry, unavailable: pluginUnavailableReason(pluginById(entry.work.plugin)) }))
+  .sort((a, b) => b.updatedAt - a.updatedAt || a.work.id.localeCompare(b.work.id)))
+const removing = computed(() => history.value.find(({ work }) => sheet.value === `remove-history:${work.id}`)?.work)
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long' })
 const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 const historyGroups = computed(() => {
@@ -34,6 +40,17 @@ const historyGroups = computed(() => {
 function matches(work, filter) {
   return filter === 'all' || work.kind === filter
 }
+
+function confirmHistoryRemoval() {
+  if (sheet.value === 'clear-history') {
+    clearHistory()
+    notify('已清空阅读历史')
+  } else if (removing.value) {
+    removeHistory(removing.value.id)
+    notify('已从历史移除')
+  }
+  closeSheet()
+}
 </script>
 
 <template>
@@ -48,24 +65,39 @@ function matches(work, filter) {
     <section v-for="[day, entries] in historyGroups" :key="day" class="history-section">
       <h2>{{ day }}</h2>
       <ul class="history-list">
-        <li v-for="{ work, cursor, updatedAt } in entries" :key="work.id" class="history-card">
+        <li v-for="{ work, cursor, updatedAt, unavailable } in entries" :key="work.id" class="history-card">
           <RouterLink class="history-work" :to="workLocation('history', work)" :data-return-focus="`history-work-${work.id}`">
             <WorkCover :work="work" />
             <div class="row-copy">
               <span class="entry-eyebrow">{{ kindById(work.kind).label }} <span aria-hidden="true">·</span> <time :datetime="new Date(updatedAt).toISOString()">{{ time.format(updatedAt) }}</time></span>
               <strong>{{ work.title }}</strong>
               <span>{{ readingPosition(work, cursor).label }}</span>
+              <span v-if="unavailable">{{ unavailable }}</span>
             </div>
           </RouterLink>
-          <button type="button" class="button soft continue-button" :aria-label="`继续阅读：${work.title}`"
-            :data-return-focus="`continue-${work.id}`" @click="startReading(work)">继续阅读</button>
+          <div class="history-actions">
+            <button type="button" class="button soft continue-button" :aria-label="`继续阅读：${work.title}`"
+              :disabled="Boolean(unavailable)" :data-return-focus="`continue-${work.id}`" @click="startReading(work)">继续阅读</button>
+            <button type="button" class="icon-button" :aria-label="`从历史移除：${work.title}`" aria-haspopup="dialog"
+              @click="openSheet(`remove-history:${work.id}`)"><AppIcon name="delete" /></button>
+          </div>
         </li>
       </ul>
     </section>
-    <EmptyState v-if="!history.length" icon="history" title="还没有阅读历史" description="开始阅读后，就可以从这里继续。" />
-    <EmptyState v-else-if="!historyGroups.length" icon="history" title="此类型暂无阅读记录" description="可以切回全部，查看其他类型的记录。">
+    <EmptyState v-if="!history.length" icon="history" title="还没有阅读历史">
+      <RouterLink class="button outline" :to="browseLocation(browseKind)">去浏览</RouterLink>
+    </EmptyState>
+    <EmptyState v-else-if="!historyGroups.length" icon="history" title="此类型暂无阅读记录">
       <button type="button" class="button outline" @click="historyFilter = 'all'">查看全部</button>
     </EmptyState>
+    <Sheet v-if="(sheet === 'clear-history' && history.length) || removing"
+      :title="removing ? '从历史移除' : '清空阅读历史'" @dismiss="closeSheet">
+      <p class="sheet-copy">{{ removing ? `从历史移除「${removing.title}」？` : '清空所有类型的阅读历史？' }}收藏和上次阅读位置会保留。</p>
+      <div class="form-actions">
+        <button type="button" class="button outline" data-sheet-focus @click="closeSheet">取消</button>
+        <button type="button" class="button danger-fill" @click="confirmHistoryRemoval">{{ removing ? '移除' : '清空' }}</button>
+      </div>
+    </Sheet>
   </template>
 
   <template v-else-if="onShelf">
@@ -108,8 +140,10 @@ function matches(work, filter) {
           </RouterLink>
         </li>
       </ul>
-      <EmptyState v-else-if="!favorites.length" icon="bookmark" title="收藏为空" description="在作品详情收藏后，就可以从这里找回。" />
-      <EmptyState v-else icon="bookmark" title="此类型暂无收藏" description="切回全部可以查看其他类型的收藏。">
+      <EmptyState v-else-if="!favorites.length" icon="bookmark" title="还没有收藏">
+        <RouterLink class="button outline" :to="browseLocation(browseKind)">去浏览</RouterLink>
+      </EmptyState>
+      <EmptyState v-else icon="bookmark" title="此类型暂无收藏">
         <button type="button" class="button outline" @click="favoritesFilter = 'all'">查看全部</button>
       </EmptyState>
     </section>

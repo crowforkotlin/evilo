@@ -56,6 +56,9 @@
 .media-label { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 999px; background: var(--surface-mid); color: var(--quiet); font-size: .8125rem; }
 .media-label .icon { inline-size: 16px; block-size: 16px; }
 .work-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px 16px; }
+.work-availability { flex-wrap: wrap; margin-block: 16px 0; }
+.work-availability .row-copy { flex-basis: 7rem; }
+.work-availability .button { margin-inline-start: auto; }
 .resume-button { flex-wrap: wrap; }
 .resume-button .subtle { font-weight: 400; }
 .chapter-list { display: grid; gap: 6px; }
@@ -112,6 +115,8 @@
 
 .app-shell[data-screen='reader'] .app-content { overflow: hidden; }
 .app-shell[data-screen='reader'] .page-body { block-size: 100%; }
+.reader-unavailable { block-size: 100%; overflow: auto; padding-block-start: calc(16px + var(--inset-top)); }
+.reader-unavailable h1 { font-size: 1.25rem; }
 .reader-view {
   --reader-height: 100vh;
   --reader-top: calc(64px + var(--inset-top));

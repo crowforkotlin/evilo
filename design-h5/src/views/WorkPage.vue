@@ -5,17 +5,28 @@ import AppIcon from '../components/AppIcon.vue'
 import ChoiceGroup from '../components/ChoiceGroup.vue'
 import Sheet from '../components/Sheet.vue'
 import WorkCover from '../components/WorkCover.vue'
+import { sourcePluginLocation, sourcesLocation } from '../locations.js'
 import { chapterGroups, isReadable, kindById, pluginById, readingPosition, workById, workTags } from '../mock-data.js'
 import { usePreview } from '../prototype.js'
 import { usePageSheet } from '../usePageSheet.js'
 
 const route = useRoute()
-const { goBack, notify, isFavorite, toggleFavorite, progress, startReading, workHeader, workGroups } = usePreview()
+const { goBack, notify, isFavorite, toggleFavorite, progress, startReading, workHeader, workGroups, sourceFor, pluginUnavailableReason } = usePreview()
 const { sheet, openSheet, closeSheet } = usePageSheet()
 const work = workById(route.params.workId)
 const kind = kindById(work.kind)
 const plugin = pluginById(work.plugin)
 const readable = isReadable(work)
+const unavailable = computed(() => pluginUnavailableReason(plugin))
+const recovery = computed(() => {
+  const source = sourceFor(plugin.source)
+  const state = { returnToWork: route.fullPath }
+  if (!source) return { to: { ...sourcesLocation('more'), state }, label: '查看插件源' }
+  if (!source.enabled) return {
+    to: { ...sourcesLocation('more', undefined, 'source-settings', { sourceId: source.id }), state }, label: '来源设置',
+  }
+  return { to: { ...sourcePluginLocation('more', undefined, plugin), state }, label: '插件详情' }
+})
 const current = computed(() => progress[work.id])
 const position = computed(() => readable && current.value ? readingPosition(work, current.value.cursor) : null)
 const saved = computed(() => isFavorite(work))
@@ -75,17 +86,22 @@ function openChapter(index) {
         </div>
       </div>
 
+      <div v-if="unavailable" class="inline-state work-availability">
+        <AppIcon name="info" />
+        <div class="row-copy"><strong>{{ unavailable }}</strong><span v-if="position">上次读到：{{ position.label }}</span></div>
+        <RouterLink class="button outline" :to="recovery.to" data-return-focus="work-recovery">{{ recovery.label }}</RouterLink>
+      </div>
       <div class="work-actions">
-        <button v-if="position" type="button" class="button outline resume-button" data-return-focus="start-reading" @click="startReading(work)">
+        <button v-if="!unavailable && position" type="button" class="button outline resume-button" data-return-focus="start-reading" @click="startReading(work)">
           <AppIcon name="book" /><span>继续阅读</span><span class="subtle">{{ position.label }}</span>
         </button>
-        <button v-else-if="!readable" type="button" class="button primary" @click="openChapter(0)"><AppIcon name="external" />在外部打开</button>
+        <button v-else-if="!unavailable && !readable" type="button" class="button primary" @click="openChapter(0)"><AppIcon name="external" />在外部打开</button>
         <button type="button" class="button soft" :aria-pressed="saved" @click="setFavorite">
           <AppIcon :name="saved ? 'check' : 'bookmark'" />{{ saved ? '已收藏' : '收藏' }}
         </button>
       </div>
 
-      <section class="chapter-section" :aria-label="readable ? '章节' : work.kind === 'anime' ? '剧集' : '正片'">
+      <section v-if="!unavailable" class="chapter-section" :aria-label="readable ? '章节' : work.kind === 'anime' ? '剧集' : '正片'">
         <ChoiceGroup v-if="groups.length > 1" v-model="activeGroup" :choices="groupChoices" title="章节分组" hide-title />
         <ol class="chapter-list">
           <li v-for="({ title, index }, ordinal) in groups[activeGroup].chapters" :key="index">

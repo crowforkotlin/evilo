@@ -7,14 +7,14 @@ import EmptyState from '../components/EmptyState.vue'
 import PluginRow from '../components/PluginRow.vue'
 import SearchField from '../components/SearchField.vue'
 import Sheet from '../components/Sheet.vue'
-import { installedPluginLocation, sourcePluginLocation, sourcesLocation } from '../locations.js'
+import { sourcePluginLocation, sourcesLocation } from '../locations.js'
 import { kindById, plugins } from '../mock-data.js'
 import { usePreview } from '../prototype.js'
 import { usePageSheet } from '../usePageSheet.js'
 
 const route = useRoute()
 const router = useRouter()
-const { sources, sourceFor, sourceList, installations, installedQuery, addSource, setSourceEnabled, removeSource, checkSources, notify, goBack } = usePreview()
+const { sources, sourceFor, sourceList, installations, addSource, setSourceEnabled, removeSource, checkSources, notify, goBack } = usePreview()
 const { sheet, openSheet, closeSheet } = usePageSheet()
 const { screen, tab } = route.meta
 const { sourceId, kind: kindId } = route.params
@@ -52,9 +52,13 @@ function matches(plugin, query) {
 
 const filteredSource = computed(() => list.value ? availablePlugins.value.filter((plugin) =>
   (list.value.filter !== 'installed' || installations[plugin.id]) && matches(plugin, list.value.query)) : [])
-const installedGroups = computed(() => sourceRows.value.map(({ item }) => ({
-  item, entries: sourcePlugins(item.id).filter((plugin) => installations[plugin.id] && matches(plugin, installedQuery.value)),
-})).filter(({ entries }) => entries.length))
+
+function caption(plugin) {
+  const labels = plugin.kinds.map((id) => kindById(id).label)
+  const version = installations[plugin.id]
+  if (version) labels.push(`v${version}`)
+  return labels.join(' · ')
+}
 
 function status(plugin) {
   return installations[plugin.id] && installations[plugin.id] !== plugin.releases[0] ? '有更新' : undefined
@@ -115,32 +119,19 @@ async function confirmRemoval() {
     <div class="form-actions"><button class="button primary" type="submit">添加示例源</button></div>
   </form>
 
-  <template v-else-if="screen === 'installed'">
-    <SearchField v-model="installedQuery" label="搜索已安装插件" />
-    <section v-for="{ item, entries } in installedGroups" :key="item.id" class="plugin-list-section">
-      <h2 class="list-label">{{ item.name }}<span v-if="!item.enabled" class="plugin-badge">已停用</span></h2>
-      <ul class="plugin-grid">
-        <PluginRow v-for="plugin in entries" :key="plugin.id" :plugin="plugin" installed
-          :to="installedPluginLocation(plugin.id)" :caption="`v${installations[plugin.id]}`" :status="status(plugin)" />
-      </ul>
-    </section>
-    <EmptyState v-if="!installedGroups.length" class="list-empty" icon="browse"
-      :title="installedQuery ? '没有匹配的插件' : '还没有已安装插件'">
-      <button v-if="installedQuery" type="button" class="button outline" @click="installedQuery = ''">清除搜索</button>
-      <RouterLink v-else class="button outline" :to="sourcesLocation('more')">查看插件源</RouterLink>
-    </EmptyState>
-  </template>
-
   <template v-else-if="source && screen === 'source-catalog'">
-    <div v-if="!source.enabled" class="inline-state"><AppIcon name="info" />已停用，只能查看已有的插件信息。</div>
+    <div v-if="!source.enabled" class="inline-state"><AppIcon name="info" />来源已停用，不能安装、更新或浏览作品。</div>
     <SearchField v-model="list.query" label="搜索此来源的插件" />
     <ChoiceGroup v-model="list.filter" :choices="listFilters" title="筛选插件" hide-title />
     <ul v-if="filteredSource.length" class="plugin-grid">
       <PluginRow v-for="plugin in filteredSource" :key="plugin.id" :plugin="plugin"
         :to="sourcePluginLocation(tab, kindId, plugin)" :installed="Boolean(installations[plugin.id])"
-        :caption="plugin.kinds.map((id) => kindById(id).label).join(' · ')" :status="status(plugin)" />
+        :caption="caption(plugin)" :status="status(plugin)" />
     </ul>
-    <EmptyState v-else icon="browse" :title="availablePlugins.length ? '没有符合条件的插件' : kind ? `此来源没有${kind.label}插件` : '此来源暂无插件'" />
+    <EmptyState v-else-if="availablePlugins.length" icon="search" title="没有符合条件的插件">
+      <button type="button" class="button outline" @click="list.query = ''; list.filter = 'all'">查看全部插件</button>
+    </EmptyState>
+    <EmptyState v-else icon="browse" :title="kind ? `此来源没有${kind.label}插件` : '此来源暂无插件'" />
   </template>
 
   <template v-else-if="source && screen === 'source-settings'">

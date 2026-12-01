@@ -14,7 +14,7 @@
 .select-pill select { max-inline-size: min(13rem, 58vw); min-block-size: var(--touch); padding-inline-end: 2px; border: 0; background: transparent; }
 .select-pill option { background: var(--surface); }
 .list-label { display: flex; align-items: center; gap: 8px; margin-block-end: 8px; padding: 0; color: var(--quiet); font-size: .875rem; font-weight: 650; }
-.plugin-list-section, .list-empty { margin-block-start: 16px; }
+.plugin-list-section { margin-block-start: 16px; }
 .plugin-grid, .source-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr)); gap: 8px 12px; }
 .plugin-card, .source-card {
   display: flex;

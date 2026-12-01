@@ -17,7 +17,13 @@ const browseSource = computed({
   set: (sourceId) => { browseSources[kind.id] = sourceId },
 })
 const enabledSources = computed(() => sources.value.filter(({ enabled }) => enabled))
-const installed = computed(() => plugins.filter((plugin) => plugin.kinds.includes(kind.id) && isAvailable(plugin)))
+const forKind = plugins.filter((plugin) => plugin.kinds.includes(kind.id))
+const installed = computed(() => forKind.filter(isAvailable))
+const emptyTitle = computed(() => {
+  if (!sources.value.length) return '还没有插件源'
+  if (forKind.some((plugin) => installations[plugin.id])) return `已安装的${kind.label}插件来源已停用`
+  return `还没有安装${kind.label}插件`
+})
 const matching = computed(() => {
   const query = browseQueries[kind.id].trim().toLocaleLowerCase('zh-CN')
   return installed.value.filter((plugin) => (browseSource.value === 'all' || plugin.source === browseSource.value) &&
@@ -55,7 +61,7 @@ function resetFilters() {
     <EmptyState v-else-if="installed.length" icon="search" title="没有匹配的插件">
       <button type="button" class="button outline" @click="resetFilters">清除筛选</button>
     </EmptyState>
-    <EmptyState v-else icon="browse" :title="`没有可用的${kind.label}插件`">
+    <EmptyState v-else icon="browse" :title="emptyTitle">
       <RouterLink class="button outline" :to="sourcesLocation('browse', kind.id)" data-return-focus="empty-sources">查看插件源</RouterLink>
     </EmptyState>
   </section>

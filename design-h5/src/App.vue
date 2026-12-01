@@ -3,20 +3,26 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from './components/AppIcon.vue'
 import { browseLocation, catalogLocation, originLocation, sourcesLocation, workLocation } from './locations.js'
-import { kindById, kinds, pluginById, tabs, workById } from './mock-data.js'
+import { kindById, kinds, pluginById, workById } from './mock-data.js'
+import { destinationById, destinationLocation, primaryDestinations } from './navigation.js'
 import { providePreview } from './prototype.js'
 import { usePageSheet } from './usePageSheet.js'
 
 const route = useRoute()
 const router = useRouter()
-const { browseKind, theme, workHeader, installations, sources, sourceFor, checkSources, isAvailable } = providePreview({ goBack, notify })
+const { browseKind, theme, workHeader, installations, sources, sourceFor, checkSources, isAvailable, historyVisits } =
+  providePreview({ goBack, notify })
+const hasHistory = computed(() => Object.keys(historyVisits).length > 0)
 const { sheet, openSheet, closeSheet } = usePageSheet()
 const systemScheme = window.matchMedia('(prefers-color-scheme: dark)')
 const systemDark = ref(systemScheme.matches)
 const resolvedTheme = computed(() => theme.value === 'system' ? (systemDark.value ? 'dark' : 'light') : theme.value)
 const screen = computed(() => route.meta.screen)
 const activeKind = computed(() => kindById(browseKind.value))
-const rootScreen = computed(() => screen.value === route.meta.tab)
+const currentDestination = computed(() => destinationById(route.meta.tab))
+const destinationPage = computed(() => screen.value === route.meta.tab)
+const rootScreen = computed(() => destinationPage.value && currentDestination.value?.placement === 'primary')
+const activeDestination = computed(() => currentDestination.value?.placement === 'primary' ? currentDestination.value.id : 'more')
 const showRail = computed(() => !['catalog', 'catalog-search', 'work', 'reader'].includes(screen.value))
 const showHeader = computed(() => screen.value !== 'reader' && (screen.value !== 'work' || workHeader.value === 'compact'))
 const pickerOpen = computed(() => screen.value === 'browse' && route.query.types === '1')
@@ -24,9 +30,8 @@ const source = computed(() => sourceFor(route.params.sourceId))
 const plugin = computed(() => pluginById(route.params.pluginId))
 const catalogScreen = computed(() => screen.value === 'catalog' || screen.value === 'catalog-search')
 const titles = {
-  browse: '浏览', history: '历史', favorites: '收藏', more: '更多', shelf: '书架',
-  sources: '插件源', 'source-add': '添加插件源', 'source-settings': '来源设置',
-  installed: '已安装插件', settings: '设置', about: '关于',
+  shelf: '书架', sources: '插件源', 'source-add': '添加插件源', 'source-settings': '来源设置',
+  settings: '设置', about: '关于',
 }
 const title = computed(() => {
   switch (screen.value) {
@@ -36,7 +41,7 @@ const title = computed(() => {
     case 'source-catalog': return source.value?.name ?? '插件源'
     case 'work':
     case 'reader': return workById(route.params.workId).title
-    default: return titles[screen.value]
+    default: return destinationPage.value ? currentDestination.value?.label : titles[screen.value]
   }
 })
 
@@ -136,10 +141,6 @@ watch([() => route.path, pickerOpen, sheet, () => route.fullPath], ([path, open,
   else if (previousPanel && !panel && !frame.value?.contains(document.activeElement)) focusPage()
 }, { flush: 'post' })
 
-function tabLocation(tab) {
-  return tab === 'browse' ? browseLocation(browseKind.value) : { name: tab }
-}
-
 function sourceLocation(page = 'sources', params = {}) {
   return sourcesLocation(route.meta.tab, route.params.kind, page, params)
 }
@@ -147,23 +148,21 @@ function sourceLocation(page = 'sources', params = {}) {
 function parentLocation() {
   const { kind, pluginId, sourceId, workId } = route.params
   switch (screen.value) {
-    case 'catalog': return browseLocation(kind)
+    case 'catalog': return destinationLocation('browse', browseKind.value)
     case 'catalog-search': return catalogLocation(kind, pluginId)
-    case 'sources': return tabLocation(route.meta.tab)
+    case 'sources': return destinationLocation(route.meta.tab, kind ?? browseKind.value)
     case 'source-add':
     case 'source-catalog':
     case 'source-settings': return sourceLocation()
-    case 'installed':
     case 'settings':
-    case 'about': return { name: 'more' }
+    case 'about': return destinationLocation('more')
     case 'plugin':
       if (sourceId && source.value) return sourceLocation('source-catalog', { sourceId })
-      if (sourceId) return sourceLocation()
-      return kind ? browseLocation(kind) : { name: 'more-installed' }
-    case 'shelf': return { name: 'favorites' }
+      return kind && !sourceId ? browseLocation(kind) : sourceLocation()
+    case 'shelf': return destinationLocation('favorites')
     case 'work': return originLocation(route)
     case 'reader': return workLocation(route.meta.origin, workById(workId))
-    default: return null
+    default: return destinationPage.value && !rootScreen.value ? destinationLocation('more') : null
   }
 }
 
@@ -178,8 +177,8 @@ function goBack() {
   const previousSource = screen.value === 'source-settings' && source.value &&
     previous?.meta.screen === 'source-catalog' && previous.params.sourceId === source.value.id
   const resumedFromList = screen.value === 'reader' && back === router.resolve(originLocation(route)).fullPath
-  const linkedFromInstalled = screen.value === 'sources' && previous?.meta.screen === 'installed'
-  if (back === router.resolve(parent).fullPath || previousPlugin || previousSource || resumedFromList || linkedFromInstalled) router.back()
+  const returningFromRecovery = previous?.meta.screen === 'work' && router.options.history.state.returnToWork === back
+  if (back === router.resolve(parent).fullPath || previousPlugin || previousSource || resumedFromList || returningFromRecovery) router.back()
   else router.replace(parent)
 }
 
@@ -225,6 +224,8 @@ function check(id) {
           <RouterLink v-if="screen === 'browse'" class="source-button" :to="sourceLocation()" data-return-focus="sources">
             <AppIcon name="link" /><span>插件源</span>
           </RouterLink>
+          <button v-else-if="screen === 'history' && hasHistory" class="icon-button" type="button"
+            aria-label="清空阅读历史" aria-haspopup="dialog" @click="openSheet('clear-history')"><AppIcon name="delete" /></button>
           <template v-else-if="screen === 'sources'">
             <button class="icon-button" type="button" aria-label="检查已启用插件源" :disabled="!sources.some(({ enabled }) => enabled)" @click="check()">
               <AppIcon name="refresh" />
@@ -256,9 +257,11 @@ function check(id) {
 
     <nav class="app-nav" aria-label="主导航">
       <span class="rail-wordmark" aria-hidden="true">evilo</span>
-      <RouterLink v-for="tab in tabs" :key="tab.id" :to="tabLocation(tab.id)" custom v-slot="{ href, navigate }">
-        <a :href="href" class="nav-link" :aria-current="tab.id === route.meta.tab ? 'page' : undefined" @click="navigate">
-          <span class="nav-indicator"><AppIcon :name="tab.icon" /></span><span>{{ tab.label }}</span>
+      <RouterLink v-for="destination in primaryDestinations" :key="destination.id"
+        :to="destinationLocation(destination.id, browseKind)" custom v-slot="{ href, navigate }">
+        <a :href="href" class="nav-link"
+          :aria-current="destination.id === activeDestination ? (rootScreen ? 'page' : 'location') : undefined" @click="navigate">
+          <span class="nav-indicator"><AppIcon :name="destination.icon" /></span><span>{{ destination.label }}</span>
         </a>
       </RouterLink>
     </nav>

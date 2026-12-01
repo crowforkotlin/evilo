@@ -4,19 +4,21 @@ import { useRoute } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import ChoiceGroup from '../components/ChoiceGroup.vue'
 import ComicPage from '../components/ComicPage.vue'
+import EmptyState from '../components/EmptyState.vue'
 import Sheet from '../components/Sheet.vue'
 import { browseLocation } from '../locations.js'
-import { chapterGroups, kindById, workById } from '../mock-data.js'
+import { chapterGroups, kindById, pluginById, workById } from '../mock-data.js'
 import { novelSection } from '../reader-data.js'
 import { usePreview } from '../prototype.js'
 import { usePageSheet } from '../usePageSheet.js'
 
 const route = useRoute()
-const { goBack, readerOptions, recordReading, takeReadingCursor } = usePreview()
+const { browseKind, goBack, readerOptions, recordReading, takeReadingCursor, pluginUnavailableReason } = usePreview()
 const { sheet, openSheet, closeSheet } = usePageSheet()
 const work = workById(route.params.workId)
+const unavailable = pluginUnavailableReason(pluginById(work.plugin))
 const kind = kindById(work.kind)
-const exitPlugin = route.meta.tab === 'browse' ? browseLocation(route.params.kind) : null
+const exitPlugin = route.meta.tab === 'browse' ? browseLocation(browseKind.value) : null
 const manga = work.kind === 'manga'
 const options = readerOptions[work.kind]
 const groups = chapterGroups(work)
@@ -55,6 +57,7 @@ const palettes = [{ id: 'system', label: '跟随应用' }, { id: 'light', label:
 const fits = [{ id: 'page', label: '适应整页' }, { id: 'width', label: '适应宽度' }]
 
 onMounted(() => {
+  if (unavailable) return
   recordReading(work, cursor.value)
   alignScroll()
   sizeObserver = new ResizeObserver(() => {
@@ -185,7 +188,13 @@ async function revealToolbar() {
 </script>
 
 <template>
-  <section class="reader-view" :data-palette="options.palette" :data-manga="manga" :data-mode="options.mode" aria-label="阅读器">
+  <section v-if="unavailable" class="reader-unavailable detail-content">
+    <h1 tabindex="-1" data-page-title>{{ work.title }}</h1>
+    <EmptyState icon="book" :title="unavailable">
+      <button type="button" class="button outline" @click="goBack">返回</button>
+    </EmptyState>
+  </section>
+  <section v-else class="reader-view" :data-palette="options.palette" :data-manga="manga" :data-mode="options.mode" aria-label="阅读器">
     <div ref="viewport" class="reader-scroll" tabindex="0" aria-label="阅读内容" @scroll.passive="syncScroll"
       @keydown.self="readerKey" @click="toggleControls" @pointerdown="beginSwipe" @pointerup="endSwipe" @pointercancel="pointerStart = null">
       <div class="reader-strip" :data-continuous="continuous" :data-fit="manga ? options.fit : undefined" :style="textStyle">

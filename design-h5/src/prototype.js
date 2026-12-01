@@ -1,6 +1,6 @@
 import { computed, inject, provide, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { defaultKind, initialFavorites, initialProgress, isReadable, kindById, kinds, readingPosition, workById } from './mock-data.js'
+import { defaultKind, initialFavorites, initialProgress, isReadable, kindById, kinds, pluginById, readingPosition, workById } from './mock-data.js'
 import { workLocation } from './locations.js'
 import { createPluginPreview } from './plugin-preview.js'
 
@@ -17,6 +17,9 @@ export function providePreview(actions) {
   const theme = ref('system')
   const favoriteIds = ref([...initialFavorites])
   const progress = reactive({ ...initialProgress })
+  const historyVisits = reactive(Object.fromEntries(
+    Object.entries(initialProgress).map(([id, { updatedAt }]) => [id, updatedAt]),
+  ))
   const pluginPreview = createPluginPreview()
   const workHeader = ref('hero')
   const workGroups = reactive({})
@@ -26,9 +29,9 @@ export function providePreview(actions) {
   })
   const favorites = computed(() => favoriteIds.value.map(workById))
 
-  watch([() => route.meta.tab, () => route.params.kind], ([tab, kind]) => {
-    if (tab === 'browse' && kindById(kind)) browseKind.value = kind
-  }, { immediate: true })
+  watch([() => route.meta.screen, () => route.params.kind], ([screen, kind]) => {
+    if (screen === 'browse' && kindById(kind)) browseKind.value = kind
+  })
 
   function isFavorite(work) {
     return favoriteIds.value.includes(work.id)
@@ -44,11 +47,26 @@ export function providePreview(actions) {
   function recordReading(work, cursor) {
     if (!isReadable(work) || !Number.isInteger(cursor)) return
     const { limit } = readingPosition(work, 0)
-    progress[work.id] = { cursor: Math.max(0, Math.min(limit - 1, cursor)), updatedAt: Date.now() }
+    const updatedAt = Date.now()
+    progress[work.id] = { cursor: Math.max(0, Math.min(limit - 1, cursor)), updatedAt }
+    historyVisits[work.id] = updatedAt
+  }
+
+  function removeHistory(id) {
+    delete historyVisits[id]
+  }
+
+  function clearHistory() {
+    for (const id of Object.keys(historyVisits)) removeHistory(id)
   }
 
   async function startReading(work, cursor = progress[work.id]?.cursor ?? 0) {
     if (!isReadable(work)) return
+    const unavailable = pluginPreview.pluginUnavailableReason(pluginById(work.plugin))
+    if (unavailable) {
+      actions.notify(unavailable)
+      return
+    }
     const target = workLocation(route.meta.origin, work, true)
     const request = { path: router.resolve(target).path, cursor }
     readerStart = request
@@ -68,7 +86,8 @@ export function providePreview(actions) {
   const preview = {
     ...pluginPreview, ...actions,
     browseKind, browseQueries, historyFilter, favoritesFilter, theme,
-    favorites, isFavorite, toggleFavorite, progress, recordReading, startReading, takeReadingCursor,
+    favorites, isFavorite, toggleFavorite, progress, historyVisits, removeHistory, clearHistory,
+    recordReading, startReading, takeReadingCursor,
     workHeader, workGroups, readerOptions,
   }
   provide(previewKey, preview)

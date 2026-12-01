@@ -1,6 +1,6 @@
 export const kinds = [
-  { id: 'manga', label: '漫画', icon: 'book', units: 6, unit: '页' },
-  { id: 'novel', label: '小说', icon: 'novel', units: 4, unit: '节' },
+  { id: 'manga', label: '漫画', icon: 'book', units: 6, unit: '页', onShelf: true },
+  { id: 'novel', label: '小说', icon: 'novel', units: 4, unit: '节', onShelf: true },
   { id: 'anime', label: '番剧', icon: 'anime' },
   { id: 'film', label: '影视剧', icon: 'film' },
 ]
@@ -8,13 +8,6 @@ export const kinds = [
 export const defaultKind = kinds[0].id
 export const allKinds = { id: 'all', label: '全部' }
 export const readingKinds = kinds.filter((kind) => kind.units)
-
-export const tabs = [
-  { id: 'browse', label: '浏览', icon: 'browse' },
-  { id: 'history', label: '历史', icon: 'history' },
-  { id: 'favorites', label: '收藏', icon: 'bookmark' },
-  { id: 'more', label: '更多', icon: 'more' },
-]
 
 export const initialSources = [
   { id: 'reading', name: '阅读示例源', url: 'https://reading.example/plugins.json', enabled: true, allowHttp: false },
@@ -113,6 +106,7 @@ export const kindById = (id) => kinds.find((kind) => kind.id === id)
 export const pluginById = (id) => plugins.find((plugin) => plugin.id === id)
 export const workById = (id) => works.find((work) => work.id === id)
 export const isReadable = (work) => Boolean(kindById(work?.kind)?.units)
+export const isShelfWork = (work) => Boolean(kindById(work?.kind)?.onShelf)
 export const workTags = (work) => work.tags ?? []
 
 export function chapterGroups(work) {
