@@ -1,0 +1,2 @@
+allowBuilds:
+  esbuild: false # Use the platform binary from esbuild's optional dependencies.
